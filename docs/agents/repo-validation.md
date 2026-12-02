@@ -41,9 +41,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-11-27
-lastReviewedCommit: 8691b806408be110db06162d2c143ea5a29901af
-lastReviewedNote: "Worker #381 reviewed the existing validation paths for the bilingual provider linking guidance."
+lastReviewedAt: 2026-12-02
+lastReviewedCommit: 202bcb1299b9be8daed513d808cd55a8d78ae4b4
+lastReviewedNote: "Worker #399: reviewed README cache-builder description alignment removing national-carbon branch branding; validation gates unchanged."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml

@@ -822,12 +822,12 @@ destructive execute 必须显式传 `--execute`。`maintenance_enqueue` 会为 d
 
 `worker.artifact_gc` 是 application-level GC runner，通过 Database Engine #309 的 scope-closure lifecycle RPC claim bounded candidates。`object_delete` candidate 必须带 locator 且只删除一次对象；对象已不存在视为幂等成功，对象删除失败会释放 claim 并记录 retry count。若首轮 tombstone 后仍有 detail，数据库持久化 pending state；新 Worker 进程以新的 fenced token claim `detail_cleanup` candidate，其 `objectDeleteRequired=false` 且不含 bucket/path，然后继续 bounded cleanup 直到 `detailsRemaining=0`。checked-in fixture 已与 #309 commit `cc059eef` 的精确 payload 对齐。
 
-全国碳大屏全量过程-流关系图缓存构建属于 maintenance worker job：
+可选的全量过程-流关系图缓存构建属于 maintenance worker job：
 
 - job kind：`national_carbon.process_flow_graph_cache_build`
 - payload schema：`national_carbon.process_flow_graph_cache_build.request.v1`
 - 默认 dry-run，只统计将生成的全局图对象；正式写入对象存储时使用 `--execute`
-- 生成对象前缀默认 `national-carbon/process-flow-graph/v1`
+- 生成对象前缀默认 `national-carbon/process-flow-graph/v1`（可通过 `--cache-prefix` 覆盖）
 - build schema：`process_flow_graph_v2`
 - 输出 active `manifest.json`、`builds/{buildId}/manifest.json`、`graph/*.gz`、`layout/*.gz`、`indexes/*.gz`、`geo-map/{world,china}/*.gz`
 - worker 在构建阶段剔除基础流 `Elementary flow`，生成全量非基础 flow / process / exchange edge 图，并在节点、flow metadata、process metadata 上同时写入 `clusterIdLevel1` / `clusterIdLevel3`

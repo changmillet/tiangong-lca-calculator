@@ -43,9 +43,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-11-27
-lastReviewedCommit: 8691b806408be110db06162d2c143ea5a29901af
-lastReviewedNote: "Worker #381 records the English counterpart of the provider linking runtime contract."
+lastReviewedAt: 2026-12-02
+lastReviewedCommit: 202bcb1299b9be8daed513d808cd55a8d78ae4b4
+lastReviewedNote: "Worker #399: reviewed README cache-builder description alignment removing national-carbon branch branding while preserving operator CLI flags and runtime contracts."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md
