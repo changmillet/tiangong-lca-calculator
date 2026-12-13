@@ -120,6 +120,16 @@ fn source_to_core_and_frozen_replay() {
     assert!(decode_prepared(&bytes, &"0".repeat(64), &Bounds::default()).is_err());
 }
 #[test]
+fn prepared_input_with_previous_calculation_identity_cannot_run_as_current() {
+    let mut input = prepare_source(&single());
+    input.calculation_contract_ref.sha256 =
+        "63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586".to_owned();
+    let bytes = artifact_bytes(&input).unwrap();
+    let error = decode_prepared(&bytes, &sha256(&bytes), &Bounds::default()).unwrap_err();
+    assert_eq!(error.to_string(), "study_calculation_contract_mismatch");
+}
+
+#[test]
 fn cycle_is_simultaneous_and_same_source_instances_remain_distinct() {
     let pa = process(
         "pa",

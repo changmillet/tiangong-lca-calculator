@@ -786,7 +786,6 @@ async fn evaluate_phase(baseline: &Baseline, sources: &FrozenSources) -> anyhow:
         &[],
         &lineage,
         ArtifactPurpose::CalculationBundle,
-        false,
     )
     .await?;
     let method = MethodSelection {

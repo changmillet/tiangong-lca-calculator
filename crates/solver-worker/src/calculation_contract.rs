@@ -3,7 +3,22 @@ use std::sync::OnceLock;
 
 pub const DEFAULT_PROVIDER_LINEAGE_POLICY: &str = "volume-lineage-evidence-v2";
 pub const BIOSPHERE_AXIS_POLICY: &str = "flow-version-direction-v1";
-pub const SOLVER_SEMANTICS_VERSION: &str = "sparse-signed-flow-balance.v2";
+pub const SOLVER_SEMANTICS_VERSION: &str = "sparse-signed-flow-balance.v3";
+
+/// Ordinary solves and their readiness probes must use the same matrix policy.
+/// Legacy solver-core constructors retain a coefficient threshold.
+#[must_use]
+pub fn solver(
+    capacity_bytes: usize,
+    admission_fill_in_multiplier: f64,
+) -> solver_core::SolverService {
+    solver_core::SolverService::with_exact_zero_policy(capacity_bytes, admission_fill_in_multiplier)
+}
+
+#[must_use]
+pub fn probe_solver() -> solver_core::SolverService {
+    solver(solver_core::FactorizationCache::DEFAULT_CAPACITY_BYTES, 8.0)
+}
 
 #[must_use]
 pub fn descriptor() -> String {
@@ -38,6 +53,56 @@ pub fn ensure_current(recorded: Option<&str>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn small_nonzero_entries_survive_ordinary_unit_and_batch_solves() {
+        use solver_core::{ModelSparseData, NumericOptions, SolveOptions, SparseTriplet};
+        let term = |row, col, value| SparseTriplet { row, col, value };
+        let snapshot = uuid::Uuid::new_v4();
+        // The first demand also consumes a trace amount of the second process.
+        let data = ModelSparseData {
+            model_version: snapshot,
+            process_count: 2,
+            flow_count: 4,
+            impact_count: 3,
+            technosphere_entries: vec![term(1, 0, 1e-16)],
+            biosphere_entries: vec![
+                term(0, 0, -2e-16),
+                term(0, 0, 1e-16),
+                term(1, 0, 1e16),
+                term(2, 1, 1e16),
+                term(3, 0, 1e-16),
+                term(3, 0, -1e-16),
+                term(3, 1, -0.0),
+            ],
+            characterization_factors: vec![term(0, 0, 1e16), term(1, 1, 1e-16), term(2, 2, 1.0)],
+        };
+        for solver in [super::solver(16 * 1024 * 1024, 8.0), super::probe_solver()] {
+            let opts = NumericOptions::default();
+            let diag = solver.prepare(&data, opts).unwrap().diagnostics;
+            assert_eq!((diag.m_nnz, diag.b_nnz, diag.c_nnz), (3, 3, 3));
+            let unit = solver
+                .solve_one(snapshot, opts, &[1.0, 0.0], SolveOptions::default())
+                .unwrap();
+            assert_eq!(unit.g.unwrap(), vec![-1e-16, 1e16, 1.0, 0.0]);
+            assert_eq!(unit.h.unwrap(), vec![-1.0, 1.0, 1.0]);
+            let batch = solver
+                .solve_batch(
+                    snapshot,
+                    opts,
+                    &[vec![1.0, 0.0], vec![0.0, 1.0]],
+                    SolveOptions {
+                        return_x: false,
+                        return_g: false,
+                        return_h: true,
+                    },
+                )
+                .unwrap();
+            assert_eq!(batch.items[0].h.as_deref(), Some(&[-1.0, 1.0, 1.0][..]));
+            assert_eq!(batch.items[1].h.as_deref(), Some(&[0.0, 0.0, 1e16][..]));
+            assert!(batch.items.iter().all(|r| r.x.is_none() && r.g.is_none()));
+        }
+    }
+
+    #[test]
     fn descriptor_is_stable_and_bound_to_executable_defaults() {
         let descriptor = super::descriptor();
         assert_eq!(
@@ -59,6 +124,12 @@ mod tests {
         assert_eq!(
             value["lcia_defaults_sha256"],
             crate::calculation_evidence::sha256_bytes(crate::lcia_nonregional::DEFAULTS)
+        );
+        assert!(
+            super::ensure_current(Some(
+                "63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586"
+            ))
+            .is_err()
         );
         super::ensure_current(Some(super::fingerprint())).unwrap();
         assert!(super::ensure_current(None).is_err());

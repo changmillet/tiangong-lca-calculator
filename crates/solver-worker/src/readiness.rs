@@ -12,8 +12,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use solver_core::{
-    ModelSparseData, NumericOptions, SolveOptions, SolverError, SolverService, ValidationReport,
-    ValidationStatus,
+    ModelSparseData, NumericOptions, SolveOptions, SolverError, ValidationReport, ValidationStatus,
 };
 use uuid::Uuid;
 
@@ -689,7 +688,7 @@ fn run_compute_stability(
     findings: &mut Vec<ReadinessFinding>,
     blockers: &mut Vec<ReadinessFinding>,
 ) -> ComputeStabilityMetrics {
-    let service = SolverService::new();
+    let service = crate::calculation_contract::probe_solver();
     let prepare = service.prepare(payload, NumericOptions::default());
     let mut metrics = ComputeStabilityMetrics {
         factorization_checked: true,
