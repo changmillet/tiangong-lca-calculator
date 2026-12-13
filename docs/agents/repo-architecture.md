@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Documented the ordinary Worker solver factory and exact-zero matrix policy."
+lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
+lastReviewedNote: "Worker #422 reviewed the result cleaner and its storage boundary."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -232,6 +232,8 @@ The process-state literals consumed from Database are `candidate-public-state-co
 - `national_carbon.process_flow_graph_cache_build`
 
 The maintenance worker is intentionally a thin orchestrator over the existing `snapshot_gc`, `result_gc`, `package_gc`, and `process_flow_graph_cache_builder` binaries. Those binaries keep their own safety rules, object-first behavior, active snapshot/package protections, cache-prefix contracts, and PostgreSQL advisory locks where applicable. Package GC fixes one `as_of` per run, rechecks each artifact before object deletion, then performs bounded stale-cache/export-detail cleanup without deleting canonical `worker_jobs` history; its checked-in systemd timer enqueues dry-run work by default. The process-flow graph builder emits the national-carbon global non-elementary process/flow graph, binary adjacency/edge payloads, worker-computed layouts, geo-map views, and browser lookup indexes; its `expanded2d` layout is grouped by level-3 classification before being fitted to a relation-first topology and uniform overview silhouette so the frontend does not derive layout coordinates at runtime. Cache v2 nodes and metadata expose separate level-1 and level-3 cluster ids/labels, while geo-map views include worker-derived process links, scoped graph indexes, and world/china projected layouts. The `worker_jobs` layer records dry-run/execute intent, phase/heartbeat, exit status, stdout/stderr tails, parsed `[summary]` metrics, and an operator-only `maintenance_gc_report` artifact metadata row for operator visibility. Child stdout and stderr are drained concurrently into independent fixed 1 MiB tail buffers; diagnostics record total observed bytes and truncation flags, so a verbose maintenance binary cannot make orchestrator memory grow with total log volume.
+
+The `result_gc` binary rechecks each candidate under a row lock and stages the database deletion before attempting storage removal. The [result contract](../lca-api-contract.md#历史结果保留与清理) describes retained references and uncertain outcomes. The maintenance worker continues to consume the existing batch summary.
 
 Generic `artifact_gc` consumes only bounded Database Engine #309 scope-closure candidates under the current maintenance-job lease and database claim token. It validates and deletes the configured bucket-relative object only for `object_delete` claims, treats object absence as idempotent success, and repeats bounded detail cleanup while the token remains valid. After process loss following a partial tombstone, Database reclaims the pending row under a fresh token as `detail_cleanup` with no locator and `objectDeleteRequired=false`, so Worker completes details without deleting again. Object-delete failures are reported for retry without premature tombstoning.
 

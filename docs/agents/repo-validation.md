@@ -42,8 +42,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Added trace propagation and old-identity rejection checks under the v3 solver contract."
+lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
+lastReviewedNote: "Worker #422 added isolated PostgreSQL cases for retained results, concurrency and storage failure."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -544,6 +544,16 @@ Cross-repository boundary: the numerical-policy marker producer contract (`numer
 in the server-authored READY `process_filter`) is Worker-owned and tested here. The Edge consumer
 validation, the Database Result publication lifecycle, and any end-to-end publication flow are owned
 by their own tasks and are not proven by this suite.
+
+## Result retention qualification
+
+Run `cargo test -p solver-worker --bin result_gc` for the regular checks. For changes to candidate selection or deletion order, also use an isolated disposable PostgreSQL 17 instance with an empty `worker_result_gc_test` database. Give the local test role `postgres` permission to create databases in that instance. Point `WORKER_RESULT_GC_TEST_SOCKET` at its absolute Unix socket directory for port 5432.
+
+```bash
+cargo test --locked -p solver-worker --bin result_gc database_tests -- --ignored --test-threads=1
+```
+
+Each test creates a uniquely named synthetic database and a mock deletion callback. Cases cover reference changes after preview, shared objects, locks, deferred foreign keys, storage failure and retry. Use the workspace resource lifecycle to release the disposable instance and its test databases. No live storage credentials are needed.
 
 ## Package retention summary SQL qualification
 

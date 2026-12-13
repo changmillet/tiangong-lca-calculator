@@ -40,7 +40,7 @@ struct Cli {
     /// Optional hard cap on total processed batches.
     #[arg(long, env = "GC_MAX_BATCHES")]
     max_batches: Option<i64>,
-    /// Dry-run mode: list candidates only, do not delete S3/DB rows.
+    /// Preview the first batch count without touching storage or deleting rows.
     #[arg(long)]
     dry_run: bool,
 }
@@ -49,6 +49,7 @@ struct Cli {
 struct GcCandidate {
     result_id: Uuid,
     artifact_url: String,
+    artifact_sha256: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -65,6 +66,7 @@ const GC_CANDIDATE_QUERY: &str = r"
           SELECT
             r.id AS result_id,
             r.artifact_url,
+            r.artifact_sha256,
             r.created_at,
             r.expires_at,
             r.is_pinned,
@@ -83,14 +85,33 @@ const GC_CANDIDATE_QUERY: &str = r"
             ON rc.result_id = r.id
            AND rc.status IN ('pending', 'running', 'ready')
           WHERE r.worker_job_id IS NOT NULL
+            -- Recheck the whole request partition, never just the selected row.
+            AND ($2::uuid IS NULL OR r.snapshot_id = (
+              SELECT snapshot_id FROM private.lca_results WHERE id = $2
+            ))
         )
-        SELECT result_id, artifact_url
+        SELECT result_id, artifact_url, artifact_sha256
         FROM ranked
         WHERE expires_at < now()
           AND is_pinned = false
           AND active_cache_result_id IS NULL
           AND rn > 1
-        ORDER BY created_at ASC
+          AND ($2::uuid IS NULL OR result_id = $2)
+          AND btrim(artifact_url) <> ''
+          AND NOT EXISTS (
+            SELECT 1 FROM private.lcia_result_packages AS p
+            WHERE p.result_id = ranked.result_id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM private.lca_latest_all_unit_results AS u
+            WHERE u.result_id = ranked.result_id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM private.lca_results AS sibling
+            WHERE sibling.artifact_url = ranked.artifact_url
+              AND sibling.id <> ranked.result_id
+          )
+        ORDER BY created_at ASC, result_id
         LIMIT $1
         ";
 
@@ -115,27 +136,34 @@ async fn run_gc(
         cli.max_batches,
         cli.dry_run,
         |batch_size| fetch_gc_candidates(pool, batch_size),
-        |artifact_url| async move { store.delete_object_url(&artifact_url).await },
-        |ids| delete_results_by_ids(pool, ids),
+        |candidate| {
+            collect_one(pool, candidate, |url| async move {
+                store.delete_object_url(&url).await
+            })
+        },
     )
     .await
 }
 
-async fn run_gc_with<Fetch, FetchFut, DeleteObj, DeleteObjFut, DeleteDb, DeleteDbFut>(
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Removed,
+    Protected,
+    StorageFailed,
+}
+
+async fn run_gc_with<Fetch, FetchFut, Collect, CollectFut>(
     batch_size: i64,
     max_batches: Option<i64>,
     dry_run: bool,
     mut fetch_candidates: Fetch,
-    mut delete_object: DeleteObj,
-    mut delete_db_rows: DeleteDb,
+    mut collect: Collect,
 ) -> anyhow::Result<GcTotals>
 where
     Fetch: FnMut(i64) -> FetchFut,
     FetchFut: std::future::Future<Output = anyhow::Result<Vec<GcCandidate>>>,
-    DeleteObj: FnMut(String) -> DeleteObjFut,
-    DeleteObjFut: std::future::Future<Output = anyhow::Result<()>>,
-    DeleteDb: FnMut(Vec<Uuid>) -> DeleteDbFut,
-    DeleteDbFut: std::future::Future<Output = anyhow::Result<u64>>,
+    Collect: FnMut(GcCandidate) -> CollectFut,
+    CollectFut: std::future::Future<Output = anyhow::Result<Outcome>>,
 {
     let mut totals = GcTotals::default();
     loop {
@@ -153,47 +181,33 @@ where
             .map_err(|_| anyhow::anyhow!("candidate count overflow"))?;
 
         if dry_run {
-            for c in &candidates {
-                println!(
-                    "[dry-run] candidate result_id={} url={}",
-                    c.result_id, c.artifact_url
-                );
-            }
-            // Dry-run does not delete rows or advance a cursor; stop after printing the preview batch.
+            // A preview has no cursor. Report only counts and never print object locators.
             break;
         }
 
-        let mut deletable_ids = Vec::with_capacity(candidates.len());
-        for c in candidates {
-            let artifact_url = c.artifact_url;
-            match delete_object(artifact_url.clone()).await {
-                Ok(()) => {
-                    deletable_ids.push(c.result_id);
+        let before = totals.total_db_deleted;
+        for candidate in candidates {
+            let id = candidate.result_id;
+            match collect(candidate).await? {
+                Outcome::Removed => {
+                    totals.total_db_deleted += 1;
                     totals.total_s3_deleted += 1;
                 }
-                Err(err) => {
+                Outcome::StorageFailed => {
                     totals.total_s3_failed += 1;
                     eprintln!(
-                        "[warn] delete object failed result_id={} url={} error={err}",
-                        c.result_id, artifact_url
+                        "[warn] result {id} storage outcome unconfirmed, database deletion rolled back"
                     );
+                    return Ok(totals);
                 }
+                Outcome::Protected => {}
             }
         }
-
-        if deletable_ids.is_empty() {
-            eprintln!(
-                "[warn] no DB rows deleted in batch={} because all S3 deletes failed; stop loop",
-                totals.batches
-            );
+        if totals.total_db_deleted == before {
+            // Skip a batch with no progress instead of reacquiring the same locks.
             break;
         }
-
-        let deleted = delete_db_rows(deletable_ids).await?;
-        totals.total_db_deleted += deleted;
-        println!("[info] batch={} db_deleted={deleted}", totals.batches);
     }
-
     Ok(totals)
 }
 
@@ -236,7 +250,10 @@ async fn main() -> anyhow::Result<()> {
         totals.total_s3_failed,
         totals.total_db_deleted
     );
-
+    anyhow::ensure!(
+        totals.total_s3_failed == 0,
+        "result GC aborted after storage failure, verify the result and object before retrying"
+    );
     Ok(())
 }
 
@@ -244,28 +261,95 @@ async fn fetch_gc_candidates(
     pool: &sqlx::PgPool,
     batch_size: i64,
 ) -> anyhow::Result<Vec<GcCandidate>> {
-    let rows = sqlx::query(GC_CANDIDATE_QUERY)
+    sqlx::query(GC_CANDIDATE_QUERY)
         .bind(batch_size)
+        .bind(Option::<Uuid>::None)
         .fetch_all(pool)
-        .await?;
-
-    rows.into_iter()
+        .await?
+        .iter()
         .map(|r| {
             Ok(GcCandidate {
-                result_id: r.try_get::<Uuid, _>("result_id")?,
-                artifact_url: r.try_get::<String, _>("artifact_url")?,
+                result_id: r.try_get("result_id")?,
+                artifact_url: r.try_get("artifact_url")?,
+                artifact_sha256: r.try_get("artifact_sha256")?,
             })
         })
-        .collect::<Result<Vec<_>, sqlx::Error>>()
-        .map_err(Into::into)
+        .collect()
 }
 
-async fn delete_results_by_ids(pool: &sqlx::PgPool, ids: Vec<Uuid>) -> anyhow::Result<u64> {
-    let result = sqlx::query("DELETE FROM private.lca_results WHERE id = ANY($1::uuid[])")
-        .bind(ids)
-        .execute(pool)
+/// Serialize with pinning and FK writers, then re-read eligibility on a fresh
+/// READ COMMITTED snapshot. Stage the SQL delete before touching storage so
+/// even an additional restrictive FK can veto cleanup. Hold one result at a time.
+async fn collect_one<F, Fut>(
+    pool: &sqlx::PgPool,
+    candidate: GcCandidate,
+    delete_object: F,
+) -> anyhow::Result<Outcome>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let mut tx = pool.begin().await?;
+    let id = candidate.result_id;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
         .await?;
-    Ok(result.rows_affected())
+    sqlx::query("SET LOCAL lock_timeout = '2s'")
+        .execute(&mut *tx)
+        .await?;
+    let locked = sqlx::query(
+        "SELECT id FROM private.lca_results
+         WHERE id = $1 AND artifact_url = $2 AND artifact_sha256 IS NOT DISTINCT FROM $3
+         FOR UPDATE SKIP LOCKED",
+    )
+    .bind(id)
+    .bind(&candidate.artifact_url)
+    .bind(&candidate.artifact_sha256)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if locked.is_none() {
+        tx.rollback().await?;
+        return Ok(Outcome::Protected);
+    }
+    // Even a currently inactive cache entry can become active without changing its FK.
+    sqlx::query("SELECT result_id FROM private.lca_result_cache WHERE result_id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+    let eligible = sqlx::query(GC_CANDIDATE_QUERY)
+        .bind(1_i64)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if eligible.is_none() {
+        tx.rollback().await?;
+        return Ok(Outcome::Protected);
+    }
+    let removed = sqlx::query("DELETE FROM private.lca_results WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    anyhow::ensure!(
+        removed.rows_affected() == 1,
+        "result GC delete was not applied"
+    );
+    sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+        .execute(&mut *tx)
+        .await?;
+
+    let deleted = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        delete_object(candidate.artifact_url),
+    )
+    .await;
+    if !matches!(deleted, Ok(Ok(()))) {
+        tx.rollback().await?;
+        return Ok(Outcome::StorageFailed);
+    }
+    tx.commit().await.map_err(|_| anyhow::anyhow!(
+        "result GC commit outcome unknown after storage removal for result {id}; verify before retry"
+    ))?;
+    Ok(Outcome::Removed)
 }
 
 #[cfg(test)]
@@ -340,10 +424,12 @@ mod tests {
             GcCandidate {
                 result_id: Uuid::from_u128(1),
                 artifact_url: "https://example.invalid/r1".to_owned(),
+                artifact_sha256: None,
             },
             GcCandidate {
                 result_id: Uuid::from_u128(2),
                 artifact_url: "https://example.invalid/r2".to_owned(),
+                artifact_sha256: None,
             },
         ];
 
@@ -359,8 +445,7 @@ mod tests {
                     Ok(batch)
                 }
             },
-            |_| async { panic!("dry-run must not delete S3 objects") },
-            |_| async { panic!("dry-run must not delete DB rows") },
+            |_| async { panic!("dry-run must not attempt deletion") },
         )
         .await
         .expect("dry-run should terminate cleanly");
@@ -370,6 +455,42 @@ mod tests {
         assert_eq!(totals.total_candidates, 2);
         assert_eq!(totals.total_s3_deleted, 0);
         assert_eq!(totals.total_db_deleted, 0);
+    }
+
+    #[tokio::test]
+    async fn partial_failure_requires_inspection_without_retrying_the_batch() {
+        use std::cell::Cell;
+
+        let attempts = Cell::new(0);
+        let totals = super::run_gc_with(
+            3,
+            Some(2),
+            false,
+            |_| async {
+                Ok((1..=3)
+                    .map(|i| super::GcCandidate {
+                        result_id: uuid::Uuid::from_u128(i),
+                        artifact_url: String::new(),
+                        artifact_sha256: None,
+                    })
+                    .collect())
+            },
+            |_| {
+                attempts.set(attempts.get() + 1);
+                let outcome = if attempts.get() == 1 {
+                    super::Outcome::Removed
+                } else {
+                    super::Outcome::StorageFailed
+                };
+                async move { Ok(outcome) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(totals.batches, 1);
+        assert_eq!(totals.total_s3_failed, 1);
+        assert_eq!(totals.total_db_deleted, 1);
     }
 
     #[tokio::test]
@@ -385,15 +506,18 @@ mod tests {
                 GcCandidate {
                     result_id: Uuid::from_u128(10),
                     artifact_url: "https://example.invalid/r10".to_owned(),
+                    artifact_sha256: None,
                 },
                 GcCandidate {
                     result_id: Uuid::from_u128(11),
                     artifact_url: "https://example.invalid/r11".to_owned(),
+                    artifact_sha256: None,
                 },
             ],
             vec![GcCandidate {
                 result_id: Uuid::from_u128(12),
                 artifact_url: "https://example.invalid/r12".to_owned(),
+                artifact_sha256: None,
             }],
         ]));
 
@@ -405,8 +529,7 @@ mod tests {
                 let next = batches.lock().unwrap().pop_front().unwrap_or_default();
                 async move { Ok(next) }
             },
-            |_| async { Ok(()) },
-            |ids| async move { Ok(u64::try_from(ids.len()).unwrap()) },
+            |_| async { Ok(super::Outcome::Removed) },
         )
         .await
         .expect("execute mode should drain all batches");
@@ -417,3 +540,7 @@ mod tests {
         assert_eq!(totals.total_db_deleted, 3);
     }
 }
+
+#[cfg(test)]
+#[path = "result_gc/database_tests.rs"]
+mod database_tests;
