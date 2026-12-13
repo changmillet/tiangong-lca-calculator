@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Updated the numerical contract and identified the historical reuse boundary. No API shape changes."
+lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
+lastReviewedNote: "Worker #422 documented result retention eligibility and recovery after uncertain storage outcomes."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -363,6 +363,12 @@ Worker 的 claim、heartbeat 与 terminal-result RPC 使用独立 control-plane 
 例外：完整结果只存在于 Calculation Bundle manifest/partitions；`lca_results` 的
 `hdf5:v1` 是一个 bounded compatibility descriptor，只包含 canonical bundle 与
 query-index references，不包含 `SolveBatchResult.items` 或完整 `h_matrix`。
+
+#### 历史结果保留与清理
+
+`expires_at` 仅给出清理期限。结果清理器保留固定记录、缺少规范作业绑定的记录、每个请求分组的最新记录，以及仍被活动缓存、全库结果指针或 LCIA 结果包引用的结果。相同对象地址被多个结果行共用时也保留。预览只报告首批汇总计数。
+
+执行时每次只锁定一个结果并重新检查。数据库接受删除并完成约束检查后才尝试删除对象，存储操作有 15 秒上限。存储失败或超时时回滚本行数据库操作，保留先前已完成的行，立即停止此次清理并以非零状态退出。数据库与对象存储不能跨系统原子提交。若删除超时、进程中断或提交结果不明，须独立核对行、对象及关联引用后再决定是否重试。只有整套结果和引用均核验通过时才能认定仍可读取。
 
 ### 5.1 Calculation Bundle v2
 

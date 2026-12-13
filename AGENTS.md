@@ -45,8 +45,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Ordinary solves and probes now use exact-zero sparse storage. Runtime ownership, branch and activation authority remain unchanged."
+lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
+lastReviewedNote: "Worker #422 reviewed result retention. Ownership, release and calculation identity boundaries remain unchanged."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md
