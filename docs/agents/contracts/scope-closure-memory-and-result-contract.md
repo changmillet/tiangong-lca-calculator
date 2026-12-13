@@ -27,9 +27,9 @@ checkPaths:
   - docs/agents/contracts/scope-closure-external-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-owned-result.v1.schema.json
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: ea237be96c9f10d36bd23d6d8c88aa54116e1743
-lastReviewedNote: "Worker #418: reviewed documentation sync updating calculation_fingerprint to live lcia_static_cache 1.2.5 digest 63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586; scope-closure memory bounds, v4/v3 canonical issue schemas, and staged publication remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Verified calculation identity is independent of the closure report resource limits, retention, and publication contract."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

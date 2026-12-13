@@ -41,9 +41,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: ea237be96c9f10d36bd23d6d8c88aa54116e1743
-lastReviewedNote: "Worker #418: updated documented calculation_fingerprint to live lcia_static_cache 1.2.5 digest 63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586 (retiring 86d492d6...); baseline validation commands and proof requirements remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Added trace propagation and old-identity rejection checks under the v3 solver contract."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -254,7 +254,9 @@ explicit CI gate must run it. It does not prove hosted-pooler deployment.
 
 ### Nonregional LCIA source defaults
 
-Run the baseline gates plus the `nonregional_`, `c01_`, and `c02_` snapshot-builder tests and the library `lcia_nonregional`, `calculation_contract`, `calculation_evidence`, `signed_flow`, `readiness`, `db`, `queue`, and `snapshot_source_closure` tests. Cover exact `(flow_id, flow_version, exchangeDirection)` biosphere `B` / LCIA `C` axis separation across both Mode A (`directional_lcia = false`) and Mode B (`directional_lcia = true`), dual-direction opposite-sign CFs (e.g., Water use), zero wrong-direction characterization on Output-only CFs, preservation of historical `unique_supported_direction_by_flow` replay only when `biosphere_axis_policy` is absent, fatal (`unsupported_direction > 0`, `invalid > 0`) versus normal (`unmatched > 0`) LCIA coverage separation across readiness/build/reuse/solve gates, isolation of global `private.lca_active_snapshots` from `include_user_id`/`data_scope`/`request_roots` builds, same-process net exchange merging and controlled avoided-burden balancing (`BalanceSignMode::AvoidedBurdenSameSign` for negative Product Input and negative Waste Output while leaving positive co-product Outputs uncredited and preserving singular/self-loop safeguards), and calculation contract fingerprint invalidation (`6eeab568...` and `86d492d6...` retired -> `63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586` for `lcia_static_cache 1.2.5`).
+Run the baseline gates plus the `nonregional_`, `c01_`, and `c02_` snapshot-builder tests and the library `lcia_nonregional`, `calculation_contract`, `calculation_evidence`, `signed_flow`, `readiness`, `db`, `queue`, and `snapshot_source_closure` tests. Cover exact `(flow_id, flow_version, exchangeDirection)` biosphere `B` / LCIA `C` axis separation across both Mode A (`directional_lcia = false`) and Mode B (`directional_lcia = true`), dual-direction opposite-sign CFs (e.g., Water use), zero wrong-direction characterization on Output-only CFs, preservation of historical `unique_supported_direction_by_flow` replay only when `biosphere_axis_policy` is absent, fatal (`unsupported_direction > 0`, `invalid > 0`) versus normal (`unmatched > 0`) LCIA coverage separation across readiness/build/reuse/solve gates, isolation of global `private.lca_active_snapshots` from `include_user_id`/`data_scope`/`request_roots` builds, same-process net exchange merging and controlled avoided-burden balancing (`BalanceSignMode::AvoidedBurdenSameSign` for negative Product Input and negative Waste Output while leaving positive co-product Outputs uncredited and preserving singular/self-loop safeguards), and calculation contract fingerprint invalidation.
+
+For `sparse-signed-flow-balance.v3` with `lcia_static_cache 1.2.5`, inspect the built `calculation_contract` binary with no arguments and verify `00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f`. Check rejection of `63db28fd…` for new computation, reuse and Study prepared inputs, with historical snapshot decoding intact. Run the `small_nonzero_entries` and `c01_ordinary_solver` tests to exercise tiny signed coefficients, exact cancellation, amplification, cached unit and batch solves, and both coverage settings. Keep deployment and activation separate from these offline checks.
 
 Verify the checked-in prepared defaults against the original Data checkout and unchanged Platform cache (both are read-only):
 

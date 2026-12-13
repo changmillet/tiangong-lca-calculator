@@ -28,9 +28,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
-lastReviewedAt: 2026-12-09
-lastReviewedCommit: 21be7e9b7ceac99a261873f07c4fbbefc36bc2dc
-lastReviewedNote: "Worker #412: updated review_quality_diagnostic_runner.rs MatrixReadinessInput literal with additive lcia_factor_coverage: None; Review Admin quality diagnostic job, joint pending-review matrix, and informational report contract remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Reviewed probe arithmetic. The review-only process universe, findings and authorization remain unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

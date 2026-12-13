@@ -17,9 +17,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder/**
   - crates/solver-worker/tests/provider_impact_cli.rs
   - crates/solver-worker/tests/fixtures/provider_impact_v1/**
-lastReviewedAt: "2026-12-09"
-lastReviewedCommit: "21be7e9b7ceac99a261873f07c4fbbefc36bc2dc"
-lastReviewedNote: "Worker #412: verified frozen provider-impact CLI, input/report schemas, and overlay admission remain unchanged while reusing updated native directional biosphere and net-merged avoided-burden compilation; only a #[cfg(test)] FrozenSources helper was added."
+lastReviewedAt: "2026-12-13"
+lastReviewedCommit: "3e53d35a72fb32fb94589752b50b6809f63d77a3"
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Frozen provider compilation shares the current sparse policy. Command inputs, routing and report format are unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

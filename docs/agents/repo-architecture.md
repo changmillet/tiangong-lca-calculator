@@ -36,9 +36,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: ea237be96c9f10d36bd23d6d8c88aa54116e1743
-lastReviewedNote: "Worker #418: reviewed documentation sync updating calculation_fingerprint to live lcia_static_cache 1.2.5 digest 63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586; crate boundaries, solver invariants, and stable path map remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Documented the ordinary Worker solver factory and exact-zero matrix policy."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -91,9 +91,10 @@ not production model inputs, prepared-model identities or a qualified Study run.
 
 Keep these constraints in mind before editing `crates/solver-core/**` or worker solve flows:
 
+- Ordinary Worker solves and readiness and review probes use the exact-zero solver factory in `calculation_contract.rs`. Preserve finite nonzero coefficients during sparse assembly and after duplicate accumulation. A small input can matter after multiplication by an activity level or characterization factor. The legacy core constructors retain their original threshold.
 - The runtime solves the sparse system `Mx = b` with `M = I - A`; preserve that modeling contract when reshaping matrix-build code.
 - Biosphere matrix `B` rows and LCIA matrix `C` columns are indexed by `(flow_id, flow_version, exchangeDirection)` (`BIOSPHERE_AXIS_POLICY = "flow-version-direction-v1"`), eliminating both undirected wrong-direction characterization and snapshot-wide bidirectional flow wiping (`unique_supported_direction_by_flow` is retained solely for explicit historical replay of pre-C-01 release evidence lacking `biosphere_axis_policy`).
-- Non-reference technosphere exchanges sharing `(process_idx, flow_id, flow_version, direction, location)` — plus `explicit_provider` only when explicit provider hints are enabled — are net-merged before provider linking (`sparse-signed-flow-balance.v2`), skipping exact zero rows, failing closed on floating-point overflow, and cancelling opposing-sign floating-point dust within pure relative `SIGNED_FLOW_CLOSURE_TOLERANCE * max_abs_amount` (preserving small same-sign sums). Controlled avoided-burden negative technosphere credits (`BalanceSignMode::AvoidedBurdenSameSign`) apply exclusively to negative `Product` `Input` and negative `Waste` `Output` exchanges while keeping positive non-reference co-product `Output` exchanges strictly `OppositeSignOnly` and preserving QRef/singular/self-loop safeguards.
+- Non-reference technosphere exchanges sharing `(process_idx, flow_id, flow_version, direction, location)` — plus `explicit_provider` only when explicit provider hints are enabled — are net-merged before provider linking (`sparse-signed-flow-balance.v3`), skipping exact zero rows, failing closed on floating-point overflow, and cancelling opposing-sign floating-point dust within pure relative `SIGNED_FLOW_CLOSURE_TOLERANCE * max_abs_amount` (preserving small same-sign sums). Controlled avoided-burden negative technosphere credits (`BalanceSignMode::AvoidedBurdenSameSign`) apply exclusively to negative `Product` `Input` and negative `Waste` `Output` exchanges while keeping positive non-reference co-product `Output` exchanges strictly `OppositeSignOnly` and preserving QRef/singular/self-loop safeguards.
 - Only global, non-user, non-subset builds (`include_user_id.is_none()`, blank/absent `data_scope`, empty `request_roots`) may update `private.lca_active_snapshots(scope)`; user-scoped `public_plus_owner_draft` and subset builds never overwrite the global active snapshot pointer. Snapshot reuse (`reusable_snapshot_policy_matches`) also verifies the current `calculation_fingerprint`.
 - Fatal LCIA coverage gaps (`unsupported_direction > 0`, `invalid > 0`) are separated from normal uncharacterized flows (`unmatched > 0`) and fail closed in matrix readiness, pre-upload versioned snapshot build gating (`ensure_no_fatal_lcia_coverage_counts`), versioned build completion, reusable snapshot validation, and v2 solve binding (`ensure_no_fatal_lcia_coverage_gaps`).
 - For each demand, the UMFPACK wrapper checks the compensated f64 residual of the original system. When its infinity norm exceeds machine epsilon times the demand infinity norm, one correction solve reuses the numeric factorization. The returned activity vector feeds both inventory and impact calculations. This refines the solution of the same signed-flow equations under the existing calculation fingerprint.
