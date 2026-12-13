@@ -36,9 +36,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
-lastReviewedNote: "Worker #422 reviewed the result cleaner and its storage boundary."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Reviewed both offline transport paths and the shared frozen compiler."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -316,5 +316,7 @@ with corresponding-source collection and complete-matrix verification in
 The [release runbook](model-runtime-release.md) keeps publication separate from hosted execution.
 
 The `snapshot_builder --provider-impact-input` entry runs native provider selection over a frozen document set and compares candidate content with its baseline. The report includes downstream Processes and Models that reference them. [Frozen input and report contract](../provider-impact-diagnostic-contract.md)
+
+The local diagnostic accepts either the original bounded JSON input or a framed stream with explicit document, model and overlay counts. Both use the same source validation and two native matrix assemblies. The framed writer serializes the complete evidence of each phase before releasing copied document bodies. Its bounded summary binds the remaining records by byte length and digest. The consumer owns any authenticated directory checks and verification against the complete reviewed file.
 
 The provider-impact entry selects its dedicated argument parser from raw argv before parsing online environment-backed options. Frozen source reads use the compiled source-closure byte limit. Database-backed snapshot reads retain deployment-selected limits through the same source boundary.
