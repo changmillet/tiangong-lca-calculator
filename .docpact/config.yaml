@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: "2026-12-13"
-lastReviewedCommit: "3e53d35a72fb32fb94589752b50b6809f63d77a3"
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Reviewed coverage of ordinary solver, snapshot and Study identity paths. Existing routing and required documents cover this change."
+lastReviewedCommit: "9b1ffffd714e5be519c6439b530bbff0c787ea38"
+lastReviewedNote: "Worker #422 reviewed coverage for result retention and PostgreSQL cleanup tests. Existing runtime and API rules cover these paths."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.
