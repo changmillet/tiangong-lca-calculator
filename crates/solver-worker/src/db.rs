@@ -309,7 +309,7 @@ impl AppState {
         Ok(Self {
             pool,
             queue_pool,
-            solver: SolverService::with_cache_policy(
+            solver: crate::calculation_contract::solver(
                 config.factorization_cache_max_bytes(),
                 config.factorization_admission_fill_in_multiplier(),
             ),
@@ -5168,9 +5168,7 @@ mod tests {
     async fn ensure_prepared_rebuilds_after_invalidation_and_failed_prepare() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use solver_core::{
-            FactorizationState, ModelSparseData, NumericOptions, SolveOptions, SolverService,
-        };
+        use solver_core::{FactorizationState, ModelSparseData, NumericOptions, SolveOptions};
 
         use super::ensure_prepared_with;
 
@@ -5193,7 +5191,7 @@ mod tests {
             }],
         };
 
-        let solver = SolverService::new();
+        let solver = crate::calculation_contract::probe_solver();
         let fetches = AtomicUsize::new(0);
 
         // Initial cold prepare.
@@ -6165,9 +6163,9 @@ mod tests {
         };
         let current_policy = crate::NUMERICAL_SNAPSHOT_POLICY_VERSION;
 
-        // Fingerprints emitted before default-provider lineage and directional biosphere/avoided-burden
-        // semantics were part of the calculation contract descriptor.
+        // Old numerical policies stay decodable but cannot serve a new solve.
         for previous_fingerprint in [
+            "63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586",
             "40002f1de748504cd46c93cae91cc1b204907fadf1ac720f3528d240740e2e39",
             "6eeab56848fd76adc35c821825c3a0706cd5a854841f511ff50d6029ff12de36",
         ] {

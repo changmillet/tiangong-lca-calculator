@@ -18,9 +18,9 @@ checkPaths:
   - crates/solver-worker/src/bin/study_compile.rs
   - crates/solver-worker/src/bin/model_calculate.rs
   - docs/agents/contracts/study-compiler-contract.md
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 8f2fe777c286eb8f5843776ab05088a3e11e0437
-lastReviewedNote: "Worker #370: reviewed local Model empty/nonempty assertions for CI Rust 1.99 Clippy; numerical expectations, runtime behavior and platform qualification boundaries remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Study retains its own exact-zero policy and rejects prepared inputs bound to the prior calculation fingerprint."
 related:
   - study-p0-calculation-profile.md
   - ../repo-validation.md
@@ -83,8 +83,10 @@ views, not ordinary snapshot Process columns. Matrix rules build `(I-A)x=y`,
 additive core `with_exact_zero_policy` constructor, which prunes only exact zero
 and enforces the retained-cache capacity. Existing core constructors keep their
 historical 1e-15 threshold. Tiny finite coefficients can have material amplified
-impacts and must not silently disappear. This opt-in policy is bound by the Study
-compiler/profile identity; no legacy fingerprint or caller changes.
+impacts and must not silently disappear. The Study compiler/profile continues to bind this policy. Ordinary Worker
+solves also select exact-zero storage as of solver semantics v3. Study arithmetic
+is unchanged. A prepared input binds the shared calculation fingerprint and
+must be regenerated when that identity changes.
 
 The existing allocation resolver validates declarations and fractions. A view's
 pivot never receives allocation. Explicit/sparse zero remain zero. Undeclared

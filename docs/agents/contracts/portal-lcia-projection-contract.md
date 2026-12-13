@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/worker_jobs.rs
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
-lastReviewedAt: 2026-12-09
-lastReviewedCommit: 21be7e9b7ceac99a261873f07c4fbbefc36bc2dc
-lastReviewedNote: "Worker #412: reviewed C-01/C-02 changes in db.rs and queue.rs (active-snapshot pointer isolation and fatal LCIA coverage gate separation); V3 Portal LCIA projection schemas, hashes, staging, and package binding remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Reviewed downstream calculated values. Projection binding, staging, and publication requirements are unchanged."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

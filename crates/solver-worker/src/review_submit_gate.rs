@@ -12,8 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use solver_core::{
-    ModelSparseData, NumericOptions, SolveOptions, SolverError, SolverService, SparseTriplet,
-    ValidationReport,
+    ModelSparseData, NumericOptions, SolveOptions, SolverError, SparseTriplet, ValidationReport,
 };
 use uuid::Uuid;
 
@@ -700,7 +699,7 @@ fn run_target_probe(
     blockers: &mut Vec<ReadinessFinding>,
 ) {
     metrics.probe.factorization_checked = true;
-    let service = SolverService::new();
+    let service = crate::calculation_contract::probe_solver();
     match service.prepare(&input.payload, NumericOptions::default()) {
         Ok(result) => {
             metrics.probe.factorization_ready = true;

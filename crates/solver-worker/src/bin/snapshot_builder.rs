@@ -4549,23 +4549,18 @@ where
     Ok(())
 }
 
-fn retain_sparse_value(value: f64, preserve_sub_epsilon_values: bool) -> bool {
-    if !value.is_finite() {
-        false
-    } else if preserve_sub_epsilon_values {
-        value != 0.0
-    } else {
-        value.abs() > f64::EPSILON
-    }
+// Directional coverage controls evidence generation, never numerical pruning.
+// Even a sub-epsilon coefficient can produce a material impact after scaling.
+fn retain_sparse_value(value: f64) -> bool {
+    value.is_finite() && value != 0.0
 }
 
 fn accumulate_biosphere_edge(
     b_map: &mut HashMap<(i32, i32), f64>,
     key: (i32, i32),
     amount: f64,
-    preserve_sub_epsilon_values: bool,
 ) -> anyhow::Result<()> {
-    if !retain_sparse_value(amount, preserve_sub_epsilon_values) {
+    if !retain_sparse_value(amount) {
         return Ok(());
     }
     let total = b_map.get(&key).copied().unwrap_or_default() + amount;
@@ -4586,7 +4581,7 @@ fn add_technosphere_edge(
     consumer_idx: i32,
     amount: f64,
 ) {
-    if amount.abs() > f64::EPSILON {
+    if amount != 0.0 {
         *a_map.entry((provider_idx, consumer_idx)).or_insert(0.0) += amount;
     }
 }
@@ -4935,7 +4930,6 @@ async fn build_sparse_payload(
         impact_factor_sets,
         provider_lineage,
         artifact_purpose,
-        versioned_scope.is_some(),
     )
     .await?;
 
@@ -5746,7 +5740,6 @@ async fn compile_scope_graph(
     impact_factor_sets: &[ImpactFactorSet],
     provider_lineage: &ProviderLineageIndex,
     artifact_purpose: ArtifactPurpose,
-    directional_lcia: bool,
 ) -> anyhow::Result<CompiledScopeGraph> {
     compile_scope_graph_from_source(
         SnapshotSourceReader::Database(pool),
@@ -5759,7 +5752,6 @@ async fn compile_scope_graph(
         impact_factor_sets,
         provider_lineage,
         artifact_purpose,
-        directional_lcia,
     )
     .await
 }
@@ -5776,7 +5768,6 @@ async fn compile_scope_graph_from_source(
     impact_factor_sets: &[ImpactFactorSet],
     provider_lineage: &ProviderLineageIndex,
     artifact_purpose: ArtifactPurpose,
-    directional_lcia: bool,
 ) -> anyhow::Result<CompiledScopeGraph> {
     let process_count_i32 =
         i32::try_from(processes.len()).map_err(|_| anyhow::anyhow!("process overflow"))?;
@@ -5994,7 +5985,7 @@ async fn compile_scope_graph_from_source(
             && let Some(amount) = exchange.amount
         {
             let value = biosphere_gross_value(amount);
-            if retain_sparse_value(value, directional_lcia) {
+            if retain_sparse_value(value) {
                 let process_partition =
                     compiled_process_for_idx(&compiled_processes, exchange.process_idx)
                         .ok_or_else(|| {
@@ -6038,8 +6029,7 @@ async fn compile_scope_graph_from_source(
         })
         .collect::<Vec<_>>();
     let biosphere_axes = biosphere_axis_keys_from_flows(&flows);
-    let active_lcia_factors =
-        select_active_lcia_factors(impact_factor_sets, &biosphere_axes, directional_lcia);
+    let active_lcia_factors = select_active_lcia_factors(impact_factor_sets, &biosphere_axes);
     let (source_datasets, source_reference_provenance) = build_frozen_source_datasets(
         source,
         &processes,
@@ -6280,7 +6270,6 @@ fn compiled_exchange_direction(direction: ExchangeDirection) -> CompiledExchange
 fn select_active_lcia_factors(
     impact_factor_sets: &[ImpactFactorSet],
     biosphere_axes: &BTreeSet<BiosphereFlowAxisKey>,
-    preserve_sub_epsilon_values: bool,
 ) -> ActiveLciaFactorSelection {
     let mut selection = ActiveLciaFactorSelection {
         factors_by_impact: Vec::with_capacity(impact_factor_sets.len()),
@@ -6292,7 +6281,7 @@ fn select_active_lcia_factors(
             if let Some(value) = impact
                 .factors_by_flow_direction
                 .get(&(axis.flow_id, axis.flow_version.clone(), axis.direction))
-                .filter(|value| retain_sparse_value(**value, preserve_sub_epsilon_values))
+                .filter(|value| retain_sparse_value(**value))
             {
                 active.insert(axis.clone(), *value);
             }
@@ -6320,8 +6309,7 @@ fn assemble_sparse_payload(
     directional_lcia: bool,
 ) -> anyhow::Result<BuildOutput> {
     let biosphere_axes = biosphere_axis_keys_from_flows(&compiled_graph.flows);
-    let active_lcia_factors =
-        select_active_lcia_factors(impact_factor_sets, &biosphere_axes, directional_lcia);
+    let active_lcia_factors = select_active_lcia_factors(impact_factor_sets, &biosphere_axes);
     assemble_sparse_payload_with_selection(
         snapshot_id,
         method,
@@ -6384,16 +6372,15 @@ fn assemble_sparse_payload_with_selection(
     }
     let mut b_map: HashMap<(i32, i32), f64> = HashMap::new();
     for edge in &compiled_graph.biosphere_edges {
-        accumulate_biosphere_edge(
-            &mut b_map,
-            (edge.flow_idx, edge.process_idx),
-            edge.amount,
-            directional_lcia,
-        )?;
+        accumulate_biosphere_edge(&mut b_map, (edge.flow_idx, edge.process_idx), edge.amount)?;
     }
 
-    a_map.retain(|_, value| value.abs() > f64::EPSILON);
-    b_map.retain(|_, value| retain_sparse_value(*value, directional_lcia));
+    anyhow::ensure!(
+        a_map.values().all(|value| value.is_finite()),
+        "non-finite technosphere coefficient after aggregation"
+    );
+    a_map.retain(|_, value| *value != 0.0);
+    b_map.retain(|_, value| retain_sparse_value(*value));
 
     let prefilter_diag_ge_cutoff = i64::try_from(
         a_map
@@ -6467,7 +6454,7 @@ fn assemble_sparse_payload_with_selection(
                     accumulate_finite_factor(&mut c_map, *flow_idx, *cf_value, impact.impact_id)?;
                 }
             }
-            c_map.retain(|_, value| retain_sparse_value(*value, directional_lcia));
+            c_map.retain(|_, value| retain_sparse_value(*value));
             characterization_factors.reserve(c_map.len());
             for (col, value) in c_map {
                 characterization_factors.push(SparseTriplet {
@@ -11988,7 +11975,6 @@ async fn run_provider_rule_replay(
             &[],
             provider_lineage,
             ArtifactPurpose::CalculationBundle,
-            versioned_scope.is_some(),
         )
         .await?;
         out.push(build_provider_rule_replay_row(*rule, &compiled_graph.graph));
@@ -12785,6 +12771,11 @@ mod tests {
 
         assert_close(*a_map.get(&(10, 20)).expect("provider->consumer"), 0.4);
         assert!(!a_map.contains_key(&(20, 10)));
+
+        // A scaled supply split can be smaller than machine epsilon.
+        let tiny = f64::EPSILON / 4.0;
+        add_technosphere_edge(&mut a_map, 20, 10, tiny);
+        assert_eq!(a_map[&(20, 10)], tiny);
     }
 
     #[test]
@@ -14036,10 +14027,11 @@ mod tests {
             "an unmarked ordinary snapshot must not be reused as new compute evidence"
         );
 
-        // Pre-C-01/C-02 artifact carrying the current numerical_policy_version but missing or
+        // Historical artifact carrying the current numerical_policy_version but missing or
         // retired calculation_fingerprint must not be reused even when decodable.
         for stale_fingerprint in [
             None,
+            Some("63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586".to_owned()),
             Some("6eeab56848fd76adc35c821825c3a0706cd5a854841f511ff50d6029ff12de36".to_owned()),
         ] {
             let mut retired_contract = fresh_ordinary.clone();
@@ -14256,9 +14248,8 @@ mod tests {
     #[test]
     fn biosphere_aggregation_rejects_finite_overflow() {
         let mut b_map = HashMap::new();
-        super::accumulate_biosphere_edge(&mut b_map, (0, 0), f64::MAX, true)
-            .expect("first finite edge");
-        let error = super::accumulate_biosphere_edge(&mut b_map, (0, 0), f64::MAX, true)
+        super::accumulate_biosphere_edge(&mut b_map, (0, 0), f64::MAX).expect("first finite edge");
+        let error = super::accumulate_biosphere_edge(&mut b_map, (0, 0), f64::MAX)
             .expect_err("finite aggregation overflow must fail closed");
         assert!(error.to_string().contains("aggregation overflow"));
     }
@@ -18766,19 +18757,16 @@ mod tests {
 
         let axis =
             super::BiosphereFlowAxisKey::new(active_flow, "01.00.000", ExchangeDirection::Output);
-        for preserve_sub_epsilon in [false, true] {
-            let selected = select_active_lcia_factors(
-                std::slice::from_ref(&impact),
-                &BTreeSet::from([axis.clone()]),
-                preserve_sub_epsilon,
-            );
-            assert_eq!(
-                selected.active_flow_versions,
-                BTreeSet::from([(active_flow, "01.00.000".to_owned())])
-            );
-            assert_eq!(selected.factors_by_impact[0].len(), 1);
-            assert_close(selected.factors_by_impact[0][&axis], 2.0);
-        }
+        let selected = select_active_lcia_factors(
+            std::slice::from_ref(&impact),
+            &BTreeSet::from([axis.clone()]),
+        );
+        assert_eq!(
+            selected.active_flow_versions,
+            BTreeSet::from([(active_flow, "01.00.000".to_owned())])
+        );
+        assert_eq!(selected.factors_by_impact[0].len(), 1);
+        assert_close(selected.factors_by_impact[0][&axis], 2.0);
     }
 
     #[test]
@@ -19854,7 +19842,7 @@ mod tests {
             .map(|id| super::BiosphereFlowAxisKey::new(id, "03.00.004", ExchangeDirection::Output))
             .into_iter()
             .collect();
-        let selected = select_active_lcia_factors(&factors, &axis, true);
+        let selected = select_active_lcia_factors(&factors, &axis);
         for (id, flow, value) in [
             ("6209b35f-9447-40b5-b68c-a1099e3674a0", co2, 1.0),
             ("b5c611c6-def3-11e6-bf01-fe55135034f3", ammonia, 3.02),
@@ -20893,7 +20881,7 @@ mod tests {
         payload: &solver_core::ModelSparseData,
         process_idx: usize,
     ) -> (Vec<f64>, Vec<f64>) {
-        let service = solver_core::SolverService::new();
+        let service = solver_worker::calculation_contract::probe_solver();
         service
             .prepare(payload, solver_core::NumericOptions::default())
             .expect("prepare solver");
@@ -21050,7 +21038,6 @@ mod tests {
                 &impact_sets,
                 &super::ProviderLineageIndex::default(),
                 super::ArtifactPurpose::CalculationBundle,
-                directional_lcia,
             )
             .await
             .expect("compile directional biosphere graph");
@@ -21143,7 +21130,6 @@ mod tests {
             &impact_sets,
             &super::ProviderLineageIndex::default(),
             super::ArtifactPurpose::CalculationBundle,
-            true,
         )
         .await
         .expect("compile bad-direction process");
@@ -21583,7 +21569,6 @@ mod tests {
             &impact_sets,
             &super::ProviderLineageIndex::default(),
             super::ArtifactPurpose::CalculationBundle,
-            true,
         )
         .await
         .expect("compile c02 graph");
@@ -21804,7 +21789,6 @@ mod tests {
             &[],
             &super::ProviderLineageIndex::default(),
             super::ArtifactPurpose::CalculationBundle,
-            false,
         )
         .await
         .expect("compile singular self-loop");
@@ -21862,7 +21846,6 @@ mod tests {
             &[],
             &super::ProviderLineageIndex::default(),
             super::ArtifactPurpose::CalculationBundle,
-            false,
         )
         .await
         .expect("compile negative self-loop");
@@ -22141,7 +22124,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn c01_compile_scope_graph_retains_sub_epsilon_biosphere_when_directional_lcia_enabled() {
+    async fn c01_ordinary_solver_preserves_trace_emissions_with_and_without_directional_coverage() {
         let prod_flow = Uuid::from_u128(0xC01_B001);
         let trace_dioxin = Uuid::from_u128(0xC01_B002);
         let method_id = Uuid::from_u128(0xC01_B101);
@@ -22201,55 +22184,55 @@ mod tests {
             &impact_sets,
             &super::ProviderLineageIndex::default(),
             super::ArtifactPurpose::CalculationBundle,
-            true,
         )
         .await
-        .expect("compile trace biosphere with directional_lcia=true and versioned_scope=None");
+        .expect("compile trace biosphere with versioned_scope=None");
         assert_eq!(compiled.graph.biosphere_edges.len(), 1);
         assert_eq!(compiled.graph.biosphere_edges[0].amount, 1e-20);
 
-        let built = super::assemble_sparse_payload_with_selection(
-            Uuid::new_v4(),
-            &method,
-            &test_snapshot_build_config("tidas-reference-allocation-v5"),
-            &compiled.graph,
-            0.999_999,
-            1e-12,
-            true,
-            &impact_sets,
-            &compiled.lcia_exchange_observations,
-            true,
-            &compiled.active_lcia_factors,
-            super::matrix_readiness_policy(
+        for directional_coverage in [false, true] {
+            let built = super::assemble_sparse_payload_with_selection(
+                Uuid::new_v4(),
+                &method,
                 &test_snapshot_build_config("tidas-reference-allocation-v5"),
+                &compiled.graph,
+                0.999_999,
+                1e-12,
                 true,
-            ),
-        )
-        .expect("assemble trace biosphere payload");
-        assert_eq!(built.data.biosphere_entries.len(), 1);
-        assert_eq!(built.data.biosphere_entries[0].value, 1e-20);
-        assert_eq!(built.data.characterization_factors.len(), 1);
-        assert_eq!(built.data.characterization_factors[0].value, 1e12);
-
-        let exact_service =
-            solver_core::SolverService::with_exact_zero_policy(16 * 1024 * 1024, 8.0);
-        exact_service
-            .prepare(&built.data, solver_core::NumericOptions::default())
-            .expect("prepare exact-zero solver");
-        let solved = exact_service
-            .solve_one(
-                built.data.model_version,
-                solver_core::NumericOptions::default(),
-                &[1.0],
-                solver_core::SolveOptions {
-                    return_x: true,
-                    return_g: true,
-                    return_h: true,
-                },
+                &impact_sets,
+                &compiled.lcia_exchange_observations,
+                directional_coverage,
+                &compiled.active_lcia_factors,
+                super::matrix_readiness_policy(
+                    &test_snapshot_build_config("tidas-reference-allocation-v5"),
+                    true,
+                ),
             )
-            .expect("solve exact-zero trace impact");
-        let h0 = solved.h.expect("impact vector");
-        assert!((h0[0] - 1e-8).abs() < 1e-15, "expected 1e-8, got {}", h0[0]);
+            .expect("assemble trace biosphere payload");
+            assert_eq!(built.data.biosphere_entries.len(), 1);
+            assert_eq!(built.data.biosphere_entries[0].value, 1e-20);
+            assert_eq!(built.data.characterization_factors.len(), 1);
+            assert_eq!(built.data.characterization_factors[0].value, 1e12);
+
+            let exact_service = solver_worker::calculation_contract::solver(16 * 1024 * 1024, 8.0);
+            exact_service
+                .prepare(&built.data, solver_core::NumericOptions::default())
+                .expect("prepare exact-zero solver");
+            let solved = exact_service
+                .solve_one(
+                    built.data.model_version,
+                    solver_core::NumericOptions::default(),
+                    &[1.0],
+                    solver_core::SolveOptions {
+                        return_x: true,
+                        return_g: true,
+                        return_h: true,
+                    },
+                )
+                .expect("solve exact-zero trace impact");
+            let h0 = solved.h.expect("impact vector");
+            assert!((h0[0] - 1e-8).abs() < 1e-15, "expected 1e-8, got {}", h0[0]);
+        }
     }
 
     #[test]

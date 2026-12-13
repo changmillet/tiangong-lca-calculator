@@ -24,9 +24,9 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 1b2af94b3d2be242fe3afe5d1f2b7ed02393cee1
-lastReviewedNote: "Worker #414: reviewed pre-upload fatal LCIA coverage gating, calculation_fingerprint snapshot-reuse verification, directional_lcia sub-epsilon biosphere retention, and net-merge edge hardening; readiness report schema, blockers, findings, and next_action semantics remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Probes now use the same sparse policy as compute. No changes to diagnostic tolerances, findings, or report schema."
 related:
   - AGENTS.md
   - .docpact/config.yaml

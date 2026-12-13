@@ -25,9 +25,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: ea237be96c9f10d36bd23d6d8c88aa54116e1743
-lastReviewedNote: "Worker #418: reviewed documentation sync updating calculation_fingerprint to live lcia_static_cache 1.2.5 digest 63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586; lcia_static_cache 1.2.5 pin and external API wire contracts remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Updated the numerical contract and identified the historical reuse boundary. No API shape changes."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -70,6 +70,7 @@ ownership to consumers.
 
 ## 1. 范围与原则
 
+- `solver_semantics = sparse-signed-flow-balance.v3`。新快照组装及普通求解、就绪和审核探测在稀疏矩阵中保留有限的非零系数。合并重复项后仅剔除精确零。生成方向覆盖报告与否不改变数值。供应平衡的正负净额容差、奇异性检查和诊断阈值保持不变。旧指纹的产物可供历史读取，新计算和快照复用要求当前指纹。
 - 数值核心固定为 `M = I - A`，只解 `M x = y`。
 - `snapshot_builder` 对 elementary flow 的 `B` 采用 `gross` 口径（`Input/Output` 均按原始 `amount` 入模，不做方向符号翻转），并以 `(flow_id, flow_version, exchangeDirection)` 对齐 `B` 行轴与 `C` 列轴（`biosphere_axis_policy = flow-version-direction-v1`），避免不同方向基本流错误特征化或双向流整列清零。
 - 版本化计算证据与求解门禁区分致命 LCIA 覆盖缺陷（`unsupported_direction > 0` -> `lcia_factor_coverage_unsupported_direction`、`invalid > 0` -> `lcia_factor_coverage_invalid_amount`，fail closed）与正常无特征化因子流（`unmatched > 0` 且前述两项为 0，保持放行），同时保持 `lcia.method_factor_coverage.contract.v3` 线协议兼容。

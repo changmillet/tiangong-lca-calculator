@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 1b2af94b3d2be242fe3afe5d1f2b7ed02393cee1
-lastReviewedNote: "Worker #414: verified tightened net technosphere exchange merge (opposing-sign relative tolerance, zero-row filtering, overflow fail-closed, and opt-in explicit-provider merge partitioning) preserves implicit regional supply-mix geography-tier and annual-volume weighting unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. 复核供应份额计算后的微量系数保留。供应地域、权重和参考流匹配规则不变。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

@@ -31,9 +31,9 @@ checkPaths:
   - scripts/scope_closure_qualification.py
   - scripts/run_scope_closure_external_qualification.sh
   - scripts/run_scope_closure_provider_qualification.sh
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: ea237be96c9f10d36bd23d6d8c88aa54116e1743
-lastReviewedNote: "Worker #418: updated documented calculation_fingerprint to live lcia_static_cache 1.2.5 digest 63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586 (retiring 86d492d6536391163c9105fb2ac9cf753f08b544f01f3ef8920b80b92c694cf5); closure traversal, artifacts, and runtime contracts remain unchanged."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Recorded the v3 source fingerprint and documented separate activation and historical readability."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -309,7 +309,9 @@ Live integration proof, when available, must use isolated non-production databas
 
 ## Calculation implementation identity
 
-`calculation_contract.rs` owns an immutable descriptor of numerical eligibility (`public-numerical-state-100-excluding-result-120:v1`, unchanged), default provider linking (`volume-lineage-evidence-v2`), directional biosphere/LCIA axis (`biosphere_axis_policy = flow-version-direction-v1`), allocation and solver semantics (`solver_semantics = sparse-signed-flow-balance.v2`), source-fingerprint schema, LCIA selection and the exact prepared-default bytes. Its SHA-256 (`63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586` for `lcia_static_cache 1.2.5`, retiring `86d492d6536391163c9105fb2ac9cf753f08b544f01f3ef8920b80b92c694cf5` and `6eeab56848fd76adc35c821825c3a0706cd5a854841f511ff50d6029ff12de36`) is the opaque `calculation_fingerprint`. A semantic calculation change must update this descriptor in Worker; it does not require an Edge constant or Database scanner-revision migration.
+`calculation_contract.rs` owns an immutable descriptor of numerical eligibility (`public-numerical-state-100-excluding-result-120:v1`, unchanged), default provider linking (`volume-lineage-evidence-v2`), directional biosphere/LCIA axis (`biosphere_axis_policy = flow-version-direction-v1`), allocation and solver semantics (`solver_semantics = sparse-signed-flow-balance.v3`), source-fingerprint schema, LCIA selection and the exact prepared-default bytes. For the pinned `lcia_static_cache 1.2.5`, the source build emits the opaque SHA-256 `calculation_fingerprint` of `00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f`.
+
+Version 3 retains finite nonzero sparse coefficients during snapshot assembly and ordinary matrix preparation. The previous fingerprint `63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586` describes the previous arithmetic even with the same static factors. A new solve requires a matching snapshot. Historical downloads remain available. Building or merging this change does not activate a new identity. Semantic changes belong in the Worker descriptor. Edge compares an opaque digest and Database needs no scanner-revision migration.
 
 Database #873 stores descriptor bytes and activates an identity by service-only compare-and-set. New closure requests and ordinary snapshot-build queue identities bind the active fingerprint. A retry with the same actor/token retains its original closure request and fingerprint; a changed payload is rejected for newly recorded tokens. Historical pre-migration tokens remain bound to their existing task. A fresh token after activation obtains a new numerical scan even if source, scope and scanner identity are unchanged. Worker validates a pinned identity before execution or completed-scan reuse. Pre-activation legacy requests remain decodable; they do not acquire a new identity implicitly.
 

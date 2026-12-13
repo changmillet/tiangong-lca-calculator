@@ -23,9 +23,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder.rs
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 1b2af94b3d2be242fe3afe5d1f2b7ed02393cee1
-lastReviewedNote: "Worker #414: hardened net technosphere exchange merge to use pure relative opposing-sign cancellation tolerance (preserving small same-sign sums), skip zero-amount rows, fail closed on overflow, and partition by explicit_provider only when explicit provider hints are enabled."
+lastReviewedAt: 2026-12-13
+lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
+lastReviewedNote: "Worker #420 reviewed the numerical contract. Reviewed finite coefficients after routing. Netting rules and singular and self-loop safeguards remain unchanged."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md
