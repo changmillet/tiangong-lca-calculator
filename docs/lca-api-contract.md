@@ -25,9 +25,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
-lastReviewedNote: "Worker #422 documented result retention eligibility and recovery after uncertain storage outcomes."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #426 reviewed empty provider demand. HTTP requests, artifacts, numerical inputs and result identity remain unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

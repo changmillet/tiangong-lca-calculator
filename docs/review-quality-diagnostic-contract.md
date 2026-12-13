@@ -28,9 +28,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Reviewed probe arithmetic. The review-only process universe, findings and authorization remain unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #426 reviewed empty provider demand. An empty denominator can retain just the provider warning. Review remains informational."
 related:
   - AGENTS.md
   - .docpact/config.yaml

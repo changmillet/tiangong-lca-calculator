@@ -48,6 +48,64 @@ fn command(input: &Path, input_hash: &str, output: &Path, extra: &[&str]) -> Out
 }
 
 #[test]
+fn elementary_only_process_keeps_warning_without_a_spurious_percentage_blocker() {
+    let temp = tempfile::tempdir().unwrap();
+    let request = temp.path().join("input");
+    let output = temp.path().join("output");
+    let mut input: Value = serde_json::from_str(include_str!(
+        "fixtures/provider_impact_v1/singular-template.json"
+    ))
+    .unwrap();
+    input["expected_worker_sha256"] = json!(binary_hash());
+    // Keep one reference product. Its only other exchange is elementary.
+    let baseline = &mut input["baseline"];
+    baseline["effective_processes"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    let docs = baseline["documents"].as_array_mut().unwrap();
+    docs.remove(1);
+    let elementary = &mut docs[2];
+    elementary["document"]["flowDataSet"]["modellingAndValidation"]["LCIMethod"]["typeOfDataSet"] =
+        json!("Elementary flow");
+    elementary["document_sha256"] = json!(canonical_json_sha256(&elementary["document"]).unwrap());
+    input["baseline_sha256"] = json!(canonical_json_sha256(&input["baseline"]).unwrap());
+    let bytes = serde_json::to_vec(&input).unwrap();
+    fs::write(&request, &bytes).unwrap();
+    let result = command(&request, &sha256_bytes(&bytes), &output, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+    for phase in ["before", "after"] {
+        let state = &report[phase];
+        assert_eq!(state["coverage"]["matching"]["input_edges_total"], 0);
+        assert_eq!(state["coverage"]["matching"]["a_write_pct"], 0.0);
+        assert_eq!(state["matrix"]["technosphere_entries"], json!([]));
+        assert_eq!(
+            state["matrix"]["biosphere_entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(state["unresolved_balances"], json!([]));
+        assert!(
+            state["readiness"]["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["code"] == "provider_closure_no_input_edges")
+        );
+        assert_eq!(state["readiness"]["blockers"], json!([]));
+    }
+    assert_eq!(report["scope"]["save_admitted"], false);
+    assert_eq!(report["scope"]["scientific_qualified"], false);
+}
+
+#[test]
 fn public_command_is_offline_deterministic_input_bound_and_non_overwriting() {
     let temp = tempfile::tempdir().unwrap();
     let input_path = temp.path().join("request.json");

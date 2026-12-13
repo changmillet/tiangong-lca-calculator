@@ -1,8 +1,8 @@
 version: 1
 layout: repo
-lastReviewedAt: "2026-12-13"
-lastReviewedCommit: "9b1ffffd714e5be519c6439b530bbff0c787ea38"
-lastReviewedNote: "Worker #422 reviewed coverage for result retention and PostgreSQL cleanup tests. Existing runtime and API rules cover these paths."
+lastReviewedAt: "2026-12-14"
+lastReviewedCommit: "187105274adc77d14bd7ccfdc659b19e1612ee1d"
+lastReviewedNote: "Worker #426 reviewed empty provider demand. Coverage includes readiness and the offline command regression."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.
