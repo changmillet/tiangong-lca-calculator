@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Explicit root membership alone cannot assign a historical supplier a market share."
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. No regional weight, lineage or provider selection rule changes."
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. 区分明确请求的过程版本和默认供应者资格。"
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. 区分遍历阶段拒绝供应者和最终过程集合中没有候选这两种情形。"
 related:
   - docs/provider-linking.en.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -128,6 +128,10 @@ M = I - A
 | 这笔量最终闭合了吗？ | 用每个供应者的 `routing_weight`、`reference_coefficient` 和 `activity_requirement` 核对上文的平衡式。若仍未闭合，查看 `failure_reason` 和本次快照的边界策略。 |
 
 `residual_edges_total` 和 `a_balance_edges_written` 分别统计待平衡边和写入边，旧字段 `input_edges_total` 和 `a_input_edges_written` 用于兼容。诊断导出和就绪报告消费已编译的决策，以便从同一证据解释结果。[矩阵就绪报告](matrix-readiness-report-contract.md)
+
+## 回查选中过程之前的候选
+
+最终的 `no_provider_candidates` 只描述保留下来的过程集合。结合[本机请求根选择证据](matrix-readiness-report-contract.md)区分先前的路由拒绝、模型来源冲突、过程解析失败及确实没有合格参考口等情况。请求根可以参与选择，但不会因此自动得到供应份额或增加一笔需求。默认产量规则可能保留有来源重叠的两名供应者并记录关系，严格规则可能要求明确绑定。对照时须保持规则和来源版本一致。
 
 ## 产品分配与历史格式
 

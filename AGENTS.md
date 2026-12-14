@@ -45,8 +45,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Reviewed the identity and eligibility boundaries. No broader actor access or runtime activation."
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. Confirmed the boundary between private local evidence and numerical or published results."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md

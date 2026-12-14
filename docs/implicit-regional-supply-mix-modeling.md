@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. 请求特定过程版本不会自动为该历史版本增加供应份额。"
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. 剪枝前的证据只还原决策过程，不调整地区份额、来源门禁或供应者选择。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md
