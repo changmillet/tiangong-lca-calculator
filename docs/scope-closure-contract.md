@@ -31,9 +31,9 @@ checkPaths:
   - scripts/scope_closure_qualification.py
   - scripts/run_scope_closure_external_qualification.sh
   - scripts/run_scope_closure_provider_qualification.sh
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Bound the annual-volume policy into the numerical descriptor and recorded the source fingerprint for static cache 1.2.5."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. Documented exact-version reachability, the scanner compatibility set and the separate Database rollout."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -63,7 +63,9 @@ The canonical job kind is `lcia.scope_closure_check` with payload schema `lcia.s
 
 The Worker loads the full service input through `svc_lcia_scope_closure_check_get_worker_input`. It requires the normalized requested scope, scope/policy/request hashes, expected validator-scanner fingerprint, publication epoch, and `lcia.scope-closure-data-snapshot.v2`.
 
-The current validator/scanner identity is `scope-closure-validator-scanner.v1+cutoff-readiness-r5`. This identity does not version calculation algorithms. Worker also accepts the historical exact values `scope-closure-validator-scanner.v1+cutoff-readiness-r4`, `scope-closure-validator-scanner.v1+cutoff-readiness-r3`, `scope-closure-validator-scanner.v1+cutoff-readiness-r2`, `scope-closure-validator-scanner.v1+cutoff-readiness-r1`, and `scope-closure-validator-scanner.v1` so already-enqueued and in-flight requests remain executable during rollout. This is a closed compatibility set: any other fingerprint fails before scan claim. The revision changes cache identity only; it does not version or alter the public V1 job, result, certificate, or artifact contracts. R5 accompanies the canonical LCIA metadata reader: Database advances the singleton scanner revision for new requests, making the same frozen input receive a different request fingerprint and scan execution instead of reusing an R4 completed scan with placeholder names/unknown units. Historical R4 checks, certificates, snapshots, artifacts and recorded fingerprints remain unchanged. All eligible solver Workers must support R5 before the Database configuration migration is applied; adding R5 to a Worker alone does not change request normalization or force a fresh scan. The new scan uses the same public numerical policy, method identities/factors and TIDAS validation requirements.
+The Database configuration selects the expected validator/scanner identity. Worker accepts `scope-closure-validator-scanner.v1` and the six exact revisions with suffix `+cutoff-readiness-r1` through `+cutoff-readiness-r6`. Other identities fail before claim. This scanner identity participates in the request fingerprint. Calculation identity and the public V1 job, result, certificate and artifact schemas remain separate.
+
+R5 selected the canonical LCIA metadata reader. R6 is reserved for corrected numerical Process selection and the signed-diagonal readiness guard. The Worker compatibility change alone does not select R6, invalidate previous requests or activate a new calculation. Database may select R6 for new requests only after both changes are qualified on every eligible Worker. Use the new request and scan-execution identity when checking the corrected behavior. Earlier requests and completed scans keep their recorded identities and reuse rules. Never relabel a historical scan to claim R6 qualification.
 
 New certificate requests bind `allocationSemanticsVersion=tidas-reference-allocation-v5`
 through the paired Database normalizer adoption and Worker frozen-input validation. Worker independently requires this marker in both the requested scope and frozen data snapshot before execution; rollout is blocked until Database and Edge adopt v5. New builds and
@@ -112,6 +114,12 @@ Every database fetch is constrained to an identity in the frozen release manifes
 An exact reference never falls back to another version. A missing exact identity is a complete negative finding when it is absent from both the release allowlist and the observed closure. The legacy omitted-version policy is normally `reject`. If a tracked future scope explicitly uses `latest_eligible`, candidates and the deterministic winner must come only from the frozen release manifest, and the resolution map records the policy, candidate universe, candidates, and selected identity.
 
 `linkPolicy.providerUniversePolicy=scope_only` rejects a `provider_process` reference outside the requested roots. It does not apply to a Process-target `lineage` reference such as `referenceToPrecedingDataSetVersion`: certificate closure traverses and validates that exact frozen-release identity as administrative evidence without adding it to the numerical Process axis. `eligible_transitive_expansion-v1` may add a referenced provider process only when that exact identity is in the frozen release. Every accepted transitive provider process is part of the effective scope and evidence; the Worker never searches a mutable live provider universe.
+
+### Numerical Process membership
+
+Traverse and validate the complete administrative reference graph. Preserve identities, lineage, model composition, missing-document findings, affected roots and witnesses. After traversal, compute numerical membership from the exact requested Process roots and follow permitted `provider_process` edges only from members of that set. Intersect the result with fetched Process documents. A reference reachable solely through a predecessor or model-composition path cannot supply the numerical axis. Its own provider descendants require an independent numerical path as well.
+
+A Process with both roles stays eligible through its explicit root or genuine provider path, regardless of traversal order. Signed-flow discovery uses the numerical effective scope and the frozen release. Independently discovered providers become exact roots of the final administrative scan. Compare the resulting numerical membership with the frozen process axis for drift. Extra administrative documents alone do not constitute drift. Scope-only rejection of a disallowed provider reference and all administrative validation failures remain visible.
 
 ## TIDAS validation
 

@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. Distinguished diagnostic annual comparisons from adopted mixes and retained the original regional evidence."
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. No change to mix arithmetic or regional tiers within the numerical universe."
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

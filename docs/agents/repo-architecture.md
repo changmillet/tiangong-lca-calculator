@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. Documented the separate diagnostic path and shared pure geography helpers."
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. Separated the validation walk and numerical Process universe."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -182,6 +182,8 @@ The shared claim transport lives in `crates/solver-worker/src/worker_jobs/claim.
 ### Scope closure and certificate-bound build
 
 `crates/solver-worker/src/scope_closure.rs` owns deterministic union traversal and report production for `lcia.scope_closure_check`. It reads only exact identities from `lcia.scope-closure-data-snapshot.v2`, which is populated from the current public release manifest. Every fetched document is rehashed; an allowlisted missing row, a hash-drifted row, or a live-only row makes the scan incomplete. Bounded breadth-first traversal remains cycle-safe and non-fail-fast, while accepted transitive process providers become part of the effective scope. Successful snapshot discovery crosses the child-process boundary through a parent-owned, size/SHA-256-verified temporary JSON file containing the process axis and compact readiness projection; captured stdout carries only its bounded terminal descriptor.
+
+The closure graph retains administrative identities and evidence. The numerical Process universe starts at exact Process roots, follows accepted provider edges and retains the exact results of signed-flow discovery. A lineage or model-composition path alone never admits a Process to that universe. The effective scope and the axis-drift check consume the numerical subset.
 
 Qualification preserves the same ownership boundary. Worker owns real payload
 collection, TIDAS/spool verification, four-mode capacity replay, resource

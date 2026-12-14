@@ -19,9 +19,9 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/scope-closure-contract.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Numerical provider weighting does not change interchange fields, package exports or package identity rules."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. Checked that administrative Process documents and source issues remain in the frozen evidence. Package validation and artifacts remain unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml
