@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. 澄清行政闭包和计算范围的差异，保留已记录的身份和 API。"
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. 明确有符号对角检查的阻断条件和诊断可见性。队列与证书绑定维持原协议。"
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -301,6 +301,8 @@ queue 在既有初始 heartbeat 成功后、首次 poll V3 lazy package future �
 `lcia.scope_closure_check` 只能由数据库命令边界创建。其 claim payload 是最小 envelope：`closure_check_id`、`scan_execution_id`、`data_snapshot_token`、`request_fingerprint`；完整 scope 和 `lcia.scope-closure-data-snapshot.v2` 必须通过 service-role worker-input RPC 读取。Worker 按当前 public release 的完整 exact dataset/hash allowlist 执行 union closure，不从 live state code 推断可用 universe。live-only identity、同 identity 内容漂移或 allowlisted row 不可读都会使 `scanCompleteness=incomplete`，且不能得到有效证书。
 
 前序版本和模型组成引用仍参与行政闭包校验，单凭此类引用不能建立计算供应关系。显式请求的精确过程版本、可从计算根沿准入供应路径到达的过程，以及按冻结发布清单独立发现的供应者仍保留。计算轴漂移检查使用数值范围。扫描器的兼容版本和启用顺序见 [Scope Closure 合同](scope-closure-contract.md)。
+
+用于证书的实际路由矩阵必须满足每个过程的净对角值大于奇异容差。达到或低于容差由 `matrix_readiness_m_non_positive_diagonal` 阻断。中风险策略不能放宽此条件。诊断只在能明确绑定单一可见过程时填写来源，私有过程不得通过新诊断泄露身份。旧记录缺少新统计字段时保留未知。
 
 新建 certificate-grade Scope Closure 的 `linkPolicy.technosphereBoundaryPolicy` 固定冻结为 `cutoff`。数据库对兼容输入中的省略值、`closed`、`open` 和 `cutoff` 统一规范化后再计算 scope/policy/request hash；Worker 只接受冻结后的 `cutoff`，不会在运行时静默覆盖不同策略。非 canonical 输入在 scan/publication 前以 `scope_closure_boundary_policy_must_be_cutoff` 失败。`cutoff` 下 unmatched provider、A-write coverage、unresolved balance 和 medium singular risk 继续进入 metrics、findings 与逐边 evidence；medium 以 `matrix_readiness_singular_risk_medium` warning 保留但不成为 certificate blocker，high singular risk、factorization/sample solve 失败和非有限计算仍 fail closed。generic snapshot/readiness CLI 的三策略兼容面与 medium 默认 blocker 语义不变。
 

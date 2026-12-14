@@ -45,8 +45,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Checked the scope-closure ownership and release boundary. Settings and rollout remain separate."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Reviewed the existing solver and certificate ownership and the distinct deployment boundary."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md

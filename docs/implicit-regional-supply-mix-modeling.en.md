@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. No change to mix arithmetic or regional tiers within the numerical universe."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Reviewed routing and raw versus allocated self demand. Supply shares remain unchanged."
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

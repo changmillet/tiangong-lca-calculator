@@ -350,6 +350,13 @@ pub struct SnapshotAllocationCoverage {
 /// Singular risk diagnostics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotSingularRisk {
+    /// None means that the producer did not record signed diagonal facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m_non_positive_diagonal_count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m_negative_diagonal_count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m_min_diagonal: Option<f64>,
     pub risk_level: String,
     pub prefilter_diag_abs_ge_cutoff: i64,
     pub postfilter_a_diag_abs_ge_cutoff: i64,
@@ -1210,6 +1217,9 @@ mod tests {
                 legacy_single_reference_target_inferred_count: 0,
             },
             singular_risk: SnapshotSingularRisk {
+                m_non_positive_diagonal_count: None,
+                m_negative_diagonal_count: None,
+                m_min_diagonal: None,
                 risk_level: "low".to_owned(),
                 prefilter_diag_abs_ge_cutoff: 0,
                 postfilter_a_diag_abs_ge_cutoff: 0,

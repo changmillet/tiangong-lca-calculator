@@ -1639,6 +1639,9 @@ mod tests {
                 legacy_single_reference_target_inferred_count: 0,
             },
             singular_risk: SnapshotSingularRisk {
+                m_non_positive_diagonal_count: None,
+                m_negative_diagonal_count: None,
+                m_min_diagonal: None,
                 risk_level: "low".to_owned(),
                 prefilter_diag_abs_ge_cutoff: 0,
                 postfilter_a_diag_abs_ge_cutoff: 0,

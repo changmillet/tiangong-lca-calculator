@@ -30,6 +30,13 @@ pub struct MatrixStats {
     pub empty_rows: usize,
     /// Diagonal entries with absolute value below threshold.
     pub near_zero_diagonal: usize,
+    /// Signed diagonal facts; absent on historical reports, not a generic LU prohibition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_positive_diagonal: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negative_diagonal: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_diagonal: Option<f64>,
 }
 
 /// Validation report consumed by factorization manager.
@@ -59,6 +66,11 @@ pub fn validate_factorization_matrix(matrix: &CscMatrix, diag_epsilon: f64) -> V
     let mut empty_columns = 0_usize;
     let mut row_counts = vec![0_usize; usize::try_from(nrows).unwrap_or_default()];
     let mut near_zero_diagonal = 0_usize;
+    let mut non_positive_diagonal = 0_usize;
+    let mut negative_diagonal = 0_usize;
+    let mut min_diagonal = f64::INFINITY;
+    let mut signed_known =
+        nrows > 0 && nrows == ncols && diag_epsilon.is_finite() && diag_epsilon >= 0.0;
 
     for col in 0..usize::try_from(ncols).unwrap_or_default() {
         let start = usize::try_from(matrix.col_ptr[col]).unwrap_or_default();
@@ -68,6 +80,7 @@ pub fn validate_factorization_matrix(matrix: &CscMatrix, diag_epsilon: f64) -> V
         }
 
         let mut found_diag = false;
+        let mut diagonal = 0.0;
         for idx in start..end {
             let row = usize::try_from(matrix.row_idx[idx]).unwrap_or_default();
             if row < row_counts.len() {
@@ -76,12 +89,17 @@ pub fn validate_factorization_matrix(matrix: &CscMatrix, diag_epsilon: f64) -> V
 
             if row == col {
                 found_diag = true;
+                diagonal = matrix.values[idx];
                 if matrix.values[idx].abs() <= diag_epsilon {
                     near_zero_diagonal += 1;
                 }
             }
         }
 
+        signed_known &= diagonal.is_finite();
+        non_positive_diagonal += usize::from(diagonal <= diag_epsilon);
+        negative_diagonal += usize::from(diagonal < 0.0);
+        min_diagonal = min_diagonal.min(diagonal);
         if !found_diag {
             near_zero_diagonal += 1;
         }
@@ -121,6 +139,13 @@ pub fn validate_factorization_matrix(matrix: &CscMatrix, diag_epsilon: f64) -> V
             empty_columns,
             empty_rows,
             near_zero_diagonal,
+            non_positive_diagonal: signed_known
+                .then_some(non_positive_diagonal)
+                .and_then(|n| u32::try_from(n).ok()),
+            negative_diagonal: signed_known
+                .then_some(negative_diagonal)
+                .and_then(|n| u32::try_from(n).ok()),
+            min_diagonal: signed_known.then_some(min_diagonal),
         },
         messages,
     }
@@ -139,5 +164,35 @@ mod tests {
         let report = validate_factorization_matrix(&matrix, 1e-12);
         assert_eq!(report.status, ValidationStatus::WarningNearSingular);
         assert_eq!(report.stats.near_zero_diagonal, 2);
+    }
+}
+
+#[cfg(test)]
+mod signed_diagonal_tests {
+    use super::*;
+    #[test]
+    fn signed_facts_do_not_redefine_generic_lu_structure() {
+        for (m, nonpositive, negative) in [
+            (-0.5, 1, 1),
+            (0.0, 1, 0),
+            (5e-13, 1, 0),
+            (2e-12, 0, 0),
+            (2.5, 0, 0),
+        ] {
+            let matrix = CscMatrix::new(1, 1, vec![0, 1], vec![0], vec![m]).unwrap();
+            let r = validate_factorization_matrix(&matrix, 1e-12);
+            assert_ne!(r.status, ValidationStatus::FailedInvalidStructure);
+            assert_eq!(r.stats.non_positive_diagonal, Some(nonpositive));
+            assert_eq!(r.stats.negative_diagonal, Some(negative));
+            assert_eq!(r.stats.min_diagonal, Some(m));
+        }
+    }
+    #[test]
+    fn missing_diagonal_is_a_known_zero_and_signed_offdiagonal_is_not_a_ban() {
+        let matrix = CscMatrix::new(2, 2, vec![0, 1, 2], vec![1, 0], vec![-1., 2.]).unwrap();
+        let r = validate_factorization_matrix(&matrix, 1e-12);
+        assert_eq!(r.stats.non_positive_diagonal, Some(2));
+        assert_eq!(r.stats.negative_diagonal, Some(0));
+        assert_eq!(r.stats.min_diagonal, Some(0.));
     }
 }

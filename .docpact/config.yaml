@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: "2026-12-15"
-lastReviewedCommit: "76bdef0b7b465bfd0a76dd60b70e68489b6f1854"
-lastReviewedNote: "Worker #385. The existing runtime, provider and closure routing covers the numerical Process filter and compiler tests."
+lastReviewedCommit: "f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5"
+lastReviewedNote: "Worker #386. Route the signed diagonal helper to the readiness contract."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.
@@ -189,6 +189,7 @@ routing:
       paths:
         - crates/solver-core/src/productivity.rs
         - crates/solver-core/src/productivity/**
+        - crates/solver-worker/src/diagonal.rs
         - crates/solver-worker/src/preflight.rs
         - crates/solver-worker/src/preflight/**
         - crates/solver-worker/src/provider_volume.rs
@@ -714,6 +715,8 @@ rules:
       - path: crates/solver-core/src/productivity.rs
         kind: runtime-code
       - path: crates/solver-core/src/productivity/**
+        kind: runtime-code
+      - path: crates/solver-worker/src/diagonal.rs
         kind: runtime-code
       - path: crates/solver-worker/src/preflight.rs
         kind: runtime-code

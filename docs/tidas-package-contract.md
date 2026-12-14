@@ -20,8 +20,8 @@ checkPaths:
   - docs/scope-closure-contract.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Checked that administrative Process documents and source issues remain in the frozen evidence. Package validation and artifacts remain unchanged."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Validation and import payloads are unchanged. Matrix findings remain a separate readiness decision."
 related:
   - AGENTS.md
   - .docpact/config.yaml

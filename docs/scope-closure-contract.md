@@ -32,8 +32,8 @@ checkPaths:
   - scripts/run_scope_closure_external_qualification.sh
   - scripts/run_scope_closure_provider_qualification.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Documented exact-version reachability, the scanner compatibility set and the separate Database rollout."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Added the unconditional signed diagonal gate and the bounded visible evidence projection."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -192,12 +192,14 @@ Closure production runs in this fail-closed order:
 1. complete the administrative exact-version closure against the frozen release manifest;
 2. run signed-flow provider discovery against that same manifest without persisting a snapshot;
 3. freeze the discovered exact Process axis and administratively scan the added provider processes;
-4. evaluate the discovered matrix, provider-link, factorization, and LCIA readiness evidence; certificate-grade medium singular risk is retained as `matrix_readiness_singular_risk_medium` with `severity=warning` and `blocking=false`, while high singular risk and actual compute failures remain blockers;
+4. evaluate the discovered matrix, provider-link, factorization, and LCIA readiness evidence; certificate-grade medium findings retain their individual warning codes, while high risk, non-positive net diagonals and actual compute failures remain blockers;
 
 5. merge typed snapshot source blockers into the canonical issue stream; only when every scan is complete and no blocker remains, run the frozen snapshot builder in persisted build mode;
 6. determine the terminal status, build the report once, and publish the staged artifact write-set.
 
 Administrative and final closure bundles, document/edge/reference evidence, canonical issue partitions, compact graph/impact evidence, XLSX worksheets, and object-store uploads are file-backed. Canonical V1 arrays are emitted incrementally from indexed or sorted spools; the Worker does not reconstruct complete document, reference-edge, TIDAS issue-event, snapshot blocker, resolution-map, root-impact, or witness collections as `Vec<Value>`. A blocked `snapshot_builder_terminal.v1` keeps at most 16 diagnostic samples and adds only a `recordCount`/`byteSize`/`sha256`/`collectionComplete` descriptor for a parent-owned canonical NDJSON sidecar. Worker validates all four bindings plus the terminal aggregate hash before streaming the sidecar into issue coalescing. A successful discovery likewise never embeds the discovered axis or readiness report in captured stdout: the parent provides one temporary JSON path, the child writes only `processAxis` plus the compact readiness `schema_version`, `status`, `next_action`, `findings`, and `blockers` fields, and the terminal carries only its `byteSize` and `sha256`. The parent enforces the file-size ceiling, verifies both bindings, and parses the file before continuing. The full readiness report remains owned by its existing report path and is not duplicated across this child-process boundary. Missing, incomplete, malformed, truncated, count-mismatched, or hash-mismatched result files are protocol failures rather than domain blockers. Temporary directories own every intermediate spool/run/artifact and remove them on success, failure, cancellation, or lease loss after the bounded blocking task exits. Cancellation is checked during merge, coalescing, reachability, partition writing, frozen-graph writing, TIDAS compression, and between report stages. Lease heartbeats remain active during artifact preparation and each upload.
+
+For every routed process, aggregate signed self-supply before evaluating `M[i,i] = 1 - A[i,i]`. A value at or below the configured singular tolerance always creates a blocking `matrix_readiness_m_non_positive_diagonal` issue. Neither a successful factorization nor a risk waiver clears it. A near-zero positive diagonal, multi-provider dilution of a raw self requirement or a large negative self coefficient can have separate medium-risk warnings. Preserve bounded diagnostics, with source attribution only when exactly one visible Process is identified. See the [readiness report](matrix-readiness-report-contract.md) for the distinction between a signed credit and a non-positive net diagonal.
 
 Administrative closure and numerical Flow selection remain distinct. Scope Closure derives the exact LCIA method axis only from the frozen request manifest; it never falls back to the full reviewed method catalog. During discovery and persisted build, Worker computes one active LCIA-factor selection from the inventory-derived exact Flow UUID/version biosphere axis (and supported direction for directional builds). The same selection constructs C and limits LCIA-method source traversal. Only active factor Flow references are validated and frozen as source-closure `support`; unrelated, zero, or off-axis factors remain inside the hashed method document as evidence but cannot become blockers or expand the source frontier. Product, Waste, or Other targets matter only when selected for C and never cause technosphere expansion.
 

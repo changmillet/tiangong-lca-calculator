@@ -28,8 +28,8 @@ checkPaths:
   - docs/agents/contracts/scope-closure-provider-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-owned-result.v1.schema.json
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Checked compact graph accounting and unchanged artifact limits. Provider totals now count numerical processes."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Documented bounded signed diagonal findings and redaction within the unchanged discovery transport."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml
@@ -104,13 +104,15 @@ The version-dispatch reader accepts v2, v3, and v4 manifests. V2 remains readabl
 
 Next and Edge continue to expose the existing XLSX and manifest download selectors and descriptors. V4 does not change their public DTO. Access to subordinate manifest members remains governed by the existing authorized artifact boundary; Worker does not create a new cross-repo public API.
 
+Signed diagonal details retain counts and at most eight visible Process examples per category, each with up to eight exchange witnesses. Private identities are withheld. A single visible verified Process can be the issue source. Multi-process, ambiguous or hidden findings retain aggregate attribution. The existing issue, witness and publication size limits remain in force.
+
 ## Bounded execution and cleanup
 
 The implementation is window-bounded rather than relation-cardinality-bounded:
 
 - raw TIDAS events retain their existing 2 GiB and 5,000,000-event validation-input caps;
 - snapshot builder stdout retains at most 16 blocker samples; the full set is written to a parent-owned canonical NDJSON sidecar, bound by count/size/SHA-256/completeness metadata under the unchanged terminal V1 schema, verified before conversion, streamed into sorted issue runs and XLSX, and removed with its owning temporary file on every exit path;
-- successful snapshot discovery writes the complete `processAxis` and only the readiness fields consumed by Scope Closure (`schema_version`, `status`, `next_action`, `findings`, and `blockers`) to one parent-owned bounded JSON file; certificate-grade `singular_risk_medium` becomes one canonical non-blocking warning issue, while captured stdout contains only a small terminal V1 size/SHA-256 descriptor, and the parent verifies the file before parsing and removes it on every exit path;
+- successful snapshot discovery writes the complete `processAxis` and only the readiness fields consumed by Scope Closure (`schema_version`, `status`, `next_action`, `findings`, and `blockers`) to one parent-owned bounded JSON file; each permitted medium-risk finding retains its own bounded canonical warning and a non-positive net diagonal is blocking, while captured stdout contains only a small terminal V1 size/SHA-256 descriptor, and the parent verifies the file before parsing and removes it on every exit path;
 - issue coalescing uses bounded external sort runs ordered by issue/source/occurrence and one current coalesced issue;
 - reverse reachability keeps one source's compact visited/parent/ordinal state plus one current-issue root bitset; it never retains the issue-by-source or issue-by-root Cartesian relation;
 - one active issue partition writer, root-impact writer, frozen-graph writer, and TIDAS compression buffer is retained per stage;

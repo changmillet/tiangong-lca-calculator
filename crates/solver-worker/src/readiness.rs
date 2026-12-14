@@ -159,6 +159,12 @@ pub struct ProviderClosureMetrics {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphReadinessMetrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m_non_positive_diagonal_count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m_negative_diagonal_count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m_min_diagonal: Option<f64>,
     pub process_count: i64,
     pub flow_count: i64,
     pub impact_count: i64,
@@ -284,8 +290,26 @@ pub fn verify_matrix_readiness(input: &MatrixReadinessInput) -> MatrixReadinessR
         .as_ref()
         .map_or_else(Vec::new, |graph| graph.unresolved_balances.clone());
 
+    let diagonal = crate::diagonal::inspect(
+        input.payload.process_count,
+        &input.payload.technosphere_entries,
+        input
+            .config
+            .as_ref()
+            .map_or(crate::diagonal::DEFAULT_DIAGONAL_EPSILON, |c| {
+                c.singular_eps
+            }),
+        input
+            .config
+            .as_ref()
+            .map_or(crate::diagonal::DEFAULT_SELF_LOOP_CUTOFF, |c| {
+                c.self_loop_cutoff
+            }),
+        input.compiled_graph.as_ref(),
+    );
+    add_diagonal_findings(&diagonal, input.policy, &mut findings, &mut blockers);
     add_provider_findings(input, &mut findings, &mut blockers);
-    add_graph_findings(input, &mut findings, &mut blockers);
+    add_graph_findings(input, &diagonal, &mut findings, &mut blockers);
 
     let compute_stability = if input.policy.run_factorization {
         run_compute_stability(&input.payload, input.policy, &mut findings, &mut blockers)
@@ -315,6 +339,9 @@ pub fn verify_matrix_readiness(input: &MatrixReadinessInput) -> MatrixReadinessR
             provider_evidence_count: provider_evidence.len(),
         },
         graph_readiness: GraphReadinessMetrics {
+            m_non_positive_diagonal_count: diagonal.m_non_positive_diagonal_count,
+            m_negative_diagonal_count: diagonal.m_negative_diagonal_count,
+            m_min_diagonal: diagonal.m_min_diagonal,
             process_count: input.coverage.matrix_scale.process_count,
             flow_count: input.coverage.matrix_scale.flow_count,
             impact_count: input.coverage.matrix_scale.impact_count,
@@ -345,7 +372,7 @@ pub fn verify_matrix_readiness(input: &MatrixReadinessInput) -> MatrixReadinessR
                 .coverage
                 .allocation
                 .legacy_single_reference_target_inferred_count,
-            singular_risk_level: input.coverage.singular_risk.risk_level.clone(),
+            singular_risk_level: effective_singular_risk(input, &diagonal).to_owned(),
             m_zero_diagonal_count: input.coverage.singular_risk.m_zero_diagonal_count,
             m_min_abs_diagonal: input.coverage.singular_risk.m_min_abs_diagonal,
         },
@@ -607,8 +634,34 @@ fn add_reference_provider_missing_findings(
     );
 }
 
+fn effective_singular_risk<'a>(
+    input: &'a MatrixReadinessInput,
+    diagonal: &crate::diagonal::DiagonalReport,
+) -> &'a str {
+    let original = input.coverage.singular_risk.risk_level.as_str();
+    // Recorded high or unrecognized metadata cannot be downgraded to a waiver.
+    if !matches!(original, "low" | "medium") {
+        return original;
+    }
+    if diagonal
+        .m_non_positive_diagonal_count
+        .is_some_and(|n| n > 0)
+    {
+        "high"
+    } else if original == "medium"
+        || diagonal.near_positive_diagonal_count.is_some_and(|n| n > 0)
+        || diagonal.diluted_self.total_count > 0
+        || diagonal.negative_self_magnitude.total_count > 0
+    {
+        "medium"
+    } else {
+        "low"
+    }
+}
+
 fn add_graph_findings(
     input: &MatrixReadinessInput,
+    diagonal: &crate::diagonal::DiagonalReport,
     findings: &mut Vec<ReadinessFinding>,
     blockers: &mut Vec<ReadinessFinding>,
 ) {
@@ -636,7 +689,11 @@ fn add_graph_findings(
             }),
         );
     }
-    match coverage.singular_risk.risk_level.as_str() {
+    let reason_specific_only = (diagonal.negative_self_magnitude.total_count > 0
+        || diagonal.diluted_self.total_count > 0)
+        && diagonal.near_positive_diagonal_count == Some(0);
+    if !(effective_singular_risk(input, diagonal) == "medium" && reason_specific_only) {
+        match effective_singular_risk(input, diagonal) {
         "high" if !input.policy.allow_high_singular_risk => push_blocker(
             blockers,
             "singular_risk_high",
@@ -652,7 +709,8 @@ fn add_graph_findings(
             "matrix singular risk is medium and requires review by policy".to_owned(),
             json!({
                 "prefilter_diag_abs_ge_cutoff": coverage.singular_risk.prefilter_diag_abs_ge_cutoff,
-                "postfilter_a_diag_abs_ge_cutoff": coverage.singular_risk.postfilter_a_diag_abs_ge_cutoff
+                "postfilter_a_diag_abs_ge_cutoff": coverage.singular_risk.postfilter_a_diag_abs_ge_cutoff,
+                "processes": if diagonal.near_positive.total_count > 0 {Some(&diagonal.near_positive)} else {None}
             }),
         ),
         "medium" => findings.push(finding(
@@ -661,18 +719,16 @@ fn add_graph_findings(
             "matrix singular risk is medium and requires manual review",
             json!({
                 "prefilter_diag_abs_ge_cutoff": coverage.singular_risk.prefilter_diag_abs_ge_cutoff,
-                "postfilter_a_diag_abs_ge_cutoff": coverage.singular_risk.postfilter_a_diag_abs_ge_cutoff
+                "postfilter_a_diag_abs_ge_cutoff": coverage.singular_risk.postfilter_a_diag_abs_ge_cutoff,
+                "processes": if diagonal.near_positive.total_count > 0 {Some(&diagonal.near_positive)} else {None}
             }),
         )),
-        "low" => {}
-        other => findings.push(finding(
-            "singular_risk_observed",
-            FindingSeverity::Info,
-            format!("matrix singular risk level is {other}"),
-            json!({ "risk_level": other }),
-        )),
+        "high" | "low" => {}
+        _ => push_blocker(blockers, "singular_risk_metadata_invalid",
+            "Unrecognized singular-risk metadata cannot authorize readiness.".to_owned(),
+            json!({"risk_level_recognized":false})),
     }
-
+    }
     if input.policy.require_lcia_factors && coverage.matrix_scale.c_nnz == 0 {
         push_blocker(
             blockers,
@@ -733,6 +789,59 @@ fn add_graph_findings(
             "snapshot has no biosphere entries; compute results may be uninformative",
             Value::Null,
         ));
+    }
+}
+
+fn add_diagonal_findings(
+    diagonal: &crate::diagonal::DiagonalReport,
+    policy: MatrixReadinessPolicy,
+    findings: &mut Vec<ReadinessFinding>,
+    blockers: &mut Vec<ReadinessFinding>,
+) {
+    if diagonal.invalid_reason.is_some() {
+        push_blocker(
+            blockers,
+            "matrix_diagonal_invalid",
+            "The routed diagonal or its tolerance is invalid.".to_owned(),
+            json!(diagonal),
+        );
+        return;
+    }
+    if diagonal
+        .m_non_positive_diagonal_count
+        .is_some_and(|n| n > 0)
+    {
+        push_blocker(blockers, "m_non_positive_diagonal",
+            "The routed matrix has a signed diagonal at or below its tolerance; risk waivers do not apply.".to_owned(),
+            json!({"epsilon":diagonal.epsilon,
+                "m_non_positive_diagonal_count":diagonal.m_non_positive_diagonal_count,
+                "m_negative_diagonal_count":diagonal.m_negative_diagonal_count,
+                "m_min_diagonal":diagonal.m_min_diagonal,
+                "processes":diagonal.non_positive}));
+    }
+    if diagonal.negative_self_magnitude.total_count > 0 {
+        let item=finding("signed_self_loop_magnitude",
+            if policy.allow_medium_singular_risk {FindingSeverity::Warning}else{FindingSeverity::Blocker},
+            "A negative signed self coefficient exceeds the existing magnitude cutoff; this is not a non-positive M diagonal or a near-singular claim.".to_owned(),
+            json!({"self_loop_cutoff":diagonal.self_loop_cutoff,"m_min_diagonal":diagonal.m_min_diagonal,
+                "processes":diagonal.negative_self_magnitude}));
+        if policy.allow_medium_singular_risk {
+            findings.push(item);
+        } else {
+            blockers.push(item);
+        }
+    }
+    if diagonal.diluted_self.total_count > 0 {
+        let item=finding("raw_self_ratio_diluted",
+            if policy.allow_medium_singular_risk {FindingSeverity::Warning}else{FindingSeverity::Blocker},
+            "A source self requirement reaches one before routing, while the routed diagonal remains positive.".to_owned(),
+            json!({"raw_self_ratio_evidence_complete":diagonal.raw_self_ratio_evidence_complete,
+                "diluted_self_process_count":diagonal.diluted_self_process_count,"processes":diagonal.diluted_self}));
+        if policy.allow_medium_singular_risk {
+            findings.push(item);
+        } else {
+            blockers.push(item);
+        }
     }
 }
 
@@ -1610,6 +1719,512 @@ mod tests {
         }));
     }
 
+    #[test]
+    fn diagonal_guard_nonpositive_is_never_waived() {
+        let mut input = fixture_input(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            true,
+        );
+        input.payload.technosphere_entries.push(SparseTriplet {
+            row: 0,
+            col: 0,
+            value: 1.5,
+        });
+        input.policy.allow_medium_singular_risk = true;
+        input.policy.allow_high_singular_risk = true;
+        input.policy.run_factorization = false;
+        let report = verify_matrix_readiness(&input);
+        assert!(
+            report
+                .blockers
+                .iter()
+                .any(|item| item.code == "m_non_positive_diagonal")
+        );
+        assert_eq!(report.status, ReadinessStatus::Failed);
+    }
+
+    fn diagonal_guard_fixture(a: f64) -> MatrixReadinessInput {
+        let mut input = fixture_input(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            true,
+        );
+        input.payload.technosphere_entries.push(SparseTriplet {
+            row: 0,
+            col: 0,
+            value: a,
+        });
+        let graph = input.compiled_graph.as_mut().unwrap();
+        let flow = graph.flows[0].flow_id;
+        graph.reference_ports = (0..2)
+            .map(|idx| crate::compiled_graph::CompiledReferencePort {
+                process_idx: idx,
+                flow_id: flow,
+                flow_version: "01.00.000".to_owned(),
+                reference_exchange_internal_id: "1".to_owned(),
+                coefficient: 1.,
+                raw_direction: crate::compiled_graph::CompiledExchangeDirection::Output,
+                raw_amount: 1.,
+                signed_raw_coefficient: 1.,
+                source_flow_type: crate::compiled_graph::CompiledSourceFlowType::Product,
+            })
+            .collect();
+        graph
+            .balance_resolutions
+            .push(crate::compiled_graph::CompiledBalanceResolution {
+                dependent_process_idx: 0,
+                residual_exchange_internal_id: "2".to_owned(),
+                balancing_process_idx: 0,
+                balancing_reference_exchange_internal_id: "1".to_owned(),
+                flow_id: flow,
+                flow_version: "01.00.000".to_owned(),
+                residual_coefficient: -a,
+                reference_coefficient: 1.,
+                routing_weight: 1.,
+                activity_requirement: a,
+            });
+        let mut decision = graph.provider_decisions[0].clone();
+        decision.consumer_idx = 0;
+        graph.provider_decisions.push(decision);
+        input
+    }
+
+    #[test]
+    fn diagonal_guard_blocks_nonsingular_with_every_risk_waiver() {
+        for a in [1.5, 1., 1. - 5e-13] {
+            for factor in [false, true] {
+                let mut input = diagonal_guard_fixture(a);
+                input.policy.allow_medium_singular_risk = true;
+                input.policy.allow_high_singular_risk = true;
+                input.policy.run_factorization = factor;
+                let r = verify_matrix_readiness(&input);
+                assert_eq!(r.status, ReadinessStatus::Failed);
+                let issue = r
+                    .blockers
+                    .iter()
+                    .find(|x| x.code == "m_non_positive_diagonal")
+                    .unwrap();
+                assert_eq!(issue.details["m_non_positive_diagonal_count"], 1);
+                let ex = &issue.details["processes"]["examples"][0];
+                assert_eq!(
+                    ex["process_id"],
+                    input.compiled_graph.as_ref().unwrap().processes[0]
+                        .process_id
+                        .to_string()
+                );
+                assert_eq!(ex["version"], "01.00.000");
+                assert_eq!(ex["a_diag"], a);
+                assert_eq!(
+                    ex["flow_id"],
+                    input.compiled_graph.as_ref().unwrap().flows[0]
+                        .flow_id
+                        .to_string()
+                );
+                assert_eq!(ex["exchanges"][0]["exchange_internal_id"], "2");
+                assert_eq!(ex["exchanges"][0]["raw_self_ratio"], a);
+                if a > 1.0 && factor {
+                    assert!(r.metrics.compute_stability.factorization_ready);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn diagonal_guard_distinguishes_healthy_and_signed_credit_policies() {
+        for a in [0.00366, -1.5, 1. - 2e-12] {
+            let mut input = diagonal_guard_fixture(a);
+            input.policy.run_factorization = false;
+            let r = verify_matrix_readiness(&input);
+            if a < 0.0 {
+                assert!(
+                    r.blockers
+                        .iter()
+                        .any(|b| b.code == "signed_self_loop_magnitude")
+                );
+                input.policy.allow_medium_singular_risk = true;
+                let allowed = verify_matrix_readiness(&input);
+                assert!(
+                    !allowed
+                        .blockers
+                        .iter()
+                        .any(|b| b.code == "signed_self_loop_magnitude")
+                );
+                assert!(
+                    allowed
+                        .findings
+                        .iter()
+                        .any(|b| b.code == "signed_self_loop_magnitude")
+                );
+            }
+            assert!(
+                !r.blockers
+                    .iter()
+                    .any(|x| x.code == "m_non_positive_diagonal")
+            );
+            assert_eq!(
+                r.metrics.graph_readiness.m_non_positive_diagonal_count,
+                Some(0)
+            );
+        }
+    }
+
+    #[test]
+    fn diagonal_guard_aggregates_signed_duplicate_triplets_without_pruning() {
+        let mut input = diagonal_guard_fixture(1.5);
+        input.policy.run_factorization = false;
+        input.payload.technosphere_entries.push(SparseTriplet {
+            row: 0,
+            col: 0,
+            value: -0.8,
+        });
+        let r = verify_matrix_readiness(&input);
+        assert_eq!(
+            r.metrics.graph_readiness.m_non_positive_diagonal_count,
+            Some(0)
+        );
+        assert!(
+            !r.blockers
+                .iter()
+                .any(|x| x.code == "m_non_positive_diagonal")
+        );
+        input.payload.technosphere_entries.push(SparseTriplet {
+            row: 0,
+            col: 0,
+            value: 0.5,
+        });
+        assert!(
+            verify_matrix_readiness(&input)
+                .blockers
+                .iter()
+                .any(|x| x.code == "m_non_positive_diagonal")
+        );
+    }
+
+    #[test]
+    fn diagonal_guard_missing_legacy_evidence_is_unknown_not_zero() {
+        let mut input = diagonal_guard_fixture(1.5);
+        input.compiled_graph = None;
+        input.policy.run_factorization = false;
+        let r = verify_matrix_readiness(&input);
+        let issue = r
+            .blockers
+            .iter()
+            .find(|x| x.code == "m_non_positive_diagonal")
+            .unwrap();
+        let ex = &issue.details["processes"]["examples"][0];
+        assert!(ex["process_id"].is_null());
+        assert!(ex["flow_id"].is_null());
+        assert_eq!(ex["identity_evidence_available"], false);
+        assert_eq!(ex["exchange_evidence_complete"], false);
+        assert!(ex["exchange_count"].is_null());
+        let old:crate::snapshot_artifacts::SnapshotSingularRisk=serde_json::from_value(json!({"risk_level":"low","prefilter_diag_abs_ge_cutoff":0,"postfilter_a_diag_abs_ge_cutoff":0,"m_zero_diagonal_count":0,"m_min_abs_diagonal":1.})).unwrap();
+        assert_eq!(old.m_non_positive_diagonal_count, None);
+        assert_eq!(old.m_negative_diagonal_count, None);
+        assert_eq!(old.m_min_diagonal, None);
+        let mut value = serde_json::to_value(&r.metrics.graph_readiness).unwrap();
+        for key in [
+            "m_non_positive_diagonal_count",
+            "m_negative_diagonal_count",
+            "m_min_diagonal",
+        ] {
+            value.as_object_mut().unwrap().remove(key);
+        }
+        let old: GraphReadinessMetrics = serde_json::from_value(value).unwrap();
+        assert_eq!(old.m_min_diagonal, None);
+        let old:solver_core::ValidationReport=serde_json::from_value(json!({"status":"ok","stats":{"nrows":1,"ncols":1,"nnz":1,"sparsity":0.,"empty_columns":0,"empty_rows":0,"near_zero_diagonal":0},"messages":[]})).unwrap();
+        assert_eq!(old.stats.non_positive_diagonal, None);
+        assert_eq!(old.stats.min_diagonal, None);
+    }
+
+    #[test]
+    fn diagonal_guard_contradictory_reference_provenance_never_claims_complete() {
+        for variant in 0..8 {
+            let mut input = diagonal_guard_fixture(1.5);
+            input.policy.run_factorization = false;
+            let graph = input.compiled_graph.as_mut().unwrap();
+            match variant {
+                0 => graph.reference_ports[0].flow_id = Uuid::new_v4(),
+                1 => graph.reference_ports[0].flow_version = "other".to_owned(),
+                2 => graph.reference_ports[0].reference_exchange_internal_id = "wrong".to_owned(),
+                3 => graph.reference_ports[0].coefficient = -1.,
+                4 => {
+                    graph.reference_ports[0].raw_direction =
+                        crate::compiled_graph::CompiledExchangeDirection::Input;
+                }
+                5 => graph.reference_ports.push(graph.reference_ports[0].clone()),
+                6 => graph.balance_resolutions[0].reference_coefficient = 1e-308,
+                _ => graph.reference_ports.clear(),
+            }
+            let r = verify_matrix_readiness(&input);
+            let issue = r
+                .blockers
+                .iter()
+                .find(|x| x.code == "m_non_positive_diagonal")
+                .unwrap();
+            let ex = &issue.details["processes"]["examples"][0];
+            assert_eq!(ex["exchange_evidence_complete"], false, "variant {variant}");
+            assert!(ex["exchange_count"].is_null());
+            assert_eq!(ex["exchanges"], json!([]));
+        }
+    }
+
+    #[test]
+    fn diagonal_guard_private_and_invalid_axes_are_redacted_before_version_checks() {
+        for variant in 0..3 {
+            let mut input = diagonal_guard_fixture(1.5);
+            input.policy.run_factorization = false;
+            let graph = input.compiled_graph.as_mut().unwrap();
+            let secret = graph.processes[0].process_id.to_string();
+            if variant < 2 {
+                graph.processes[0].partition = ScopeProcessPartition::Private;
+            }
+            if variant == 1 {
+                graph.processes[0].process_version.clear();
+            }
+            if variant == 2 {
+                graph.processes[0].process_idx = 1;
+            }
+            let r = verify_matrix_readiness(&input);
+            let issue = r
+                .blockers
+                .iter()
+                .find(|x| x.code == "m_non_positive_diagonal")
+                .unwrap();
+            assert_eq!(issue.details["processes"]["redacted_count"], 1);
+            assert_eq!(issue.details["processes"]["examples"], json!([]));
+            assert!(!issue.details.to_string().contains(&secret));
+        }
+    }
+
+    #[test]
+    fn diagonal_guard_diluted_raw_self_requirement_is_only_a_warning() {
+        let mut input = diagonal_guard_fixture(0.3);
+        input.policy.allow_medium_singular_risk = true;
+        input.policy.run_factorization = false;
+        let graph = input.compiled_graph.as_mut().unwrap();
+        graph.balance_resolutions[0].residual_coefficient = -1.5;
+        graph.balance_resolutions[0].routing_weight = 0.2;
+        let d = graph.provider_decisions.last_mut().unwrap();
+        d.matched_provider_count = 2;
+        d.candidate_provider_count = 2;
+        d.allocations = vec![
+            CompiledProviderAllocation {
+                provider_idx: 0,
+                weight: 0.2,
+            },
+            CompiledProviderAllocation {
+                provider_idx: 1,
+                weight: 0.8,
+            },
+        ];
+        let mut other = d.candidates[0].clone();
+        other.provider_idx = 1;
+        other.provider_id = graph.processes[1].process_id;
+        d.candidates.push(other);
+        let r = verify_matrix_readiness(&input);
+        let f = r
+            .findings
+            .iter()
+            .find(|x| x.code == "raw_self_ratio_diluted")
+            .unwrap();
+        assert_eq!(
+            f.details["processes"]["examples"][0]["exchanges"][0]["raw_self_ratio"],
+            1.5
+        );
+        assert_eq!(
+            f.details["processes"]["examples"][0]["exchanges"][0]["provider_count"],
+            2
+        );
+        assert!(
+            !r.blockers
+                .iter()
+                .any(|x| x.code == "m_non_positive_diagonal")
+        );
+    }
+
+    #[test]
+    fn diagonal_guard_counts_eligible_before_lineage_and_rejects_false_allocations() {
+        let mut input = diagonal_guard_fixture(1.5);
+        input.policy.run_factorization = false;
+        let graph = input.compiled_graph.as_mut().unwrap();
+        let d = graph.provider_decisions.last_mut().unwrap();
+        let mut rejected = d.candidates[0].clone();
+        rejected.provider_idx = 1;
+        rejected.provider_id = graph.processes[1].process_id;
+        rejected.eligibility = CompiledProviderCandidateEligibility::RejectedSameSignReference;
+        d.candidates.push(rejected);
+        let counts = |input: &MatrixReadinessInput| {
+            let r = verify_matrix_readiness(input);
+            let row = &r
+                .blockers
+                .iter()
+                .find(|b| b.code == "m_non_positive_diagonal")
+                .unwrap()
+                .details["processes"]["examples"][0]["exchanges"][0];
+            (
+                row["candidate_provider_count"].as_u64(),
+                row["provider_count"].as_u64(),
+            )
+        };
+        // Snapshot builder includes sign-rejected candidates for diagnostics.
+        assert_eq!(counts(&input), (Some(1), Some(1)));
+        let graph = input.compiled_graph.as_mut().unwrap();
+        let d = graph.provider_decisions.last_mut().unwrap();
+        d.candidate_provider_count = 2;
+        assert_eq!(counts(&input), (None, None));
+        let graph = input.compiled_graph.as_mut().unwrap();
+        let d = graph.provider_decisions.last_mut().unwrap();
+        d.candidate_provider_count = 1;
+        d.candidates[0].provider_version = "01.00.001".to_owned();
+        assert_eq!(counts(&input), (None, None));
+    }
+
+    #[test]
+    fn diagonal_guard_ambiguous_provider_counts_remain_unknown() {
+        let mut input = diagonal_guard_fixture(1.5);
+        input.policy.run_factorization = false;
+        let graph = input.compiled_graph.as_mut().unwrap();
+        graph
+            .provider_decisions
+            .push(graph.provider_decisions.last().unwrap().clone());
+        let r = verify_matrix_readiness(&input);
+        let issue = r
+            .blockers
+            .iter()
+            .find(|x| x.code == "m_non_positive_diagonal")
+            .unwrap();
+        assert!(
+            issue.details["processes"]["examples"][0]["exchanges"][0]["provider_count"].is_null()
+        );
+    }
+
+    #[test]
+    fn diagonal_guard_near_positive_and_signed_magnitude_have_distinct_waivers() {
+        let mut input = diagonal_guard_fixture(0.999_999_5);
+        input.policy.run_factorization = false;
+        input.payload.technosphere_entries.push(SparseTriplet {
+            row: 1,
+            col: 1,
+            value: -1.5,
+        });
+        let strict = verify_matrix_readiness(&input);
+        assert!(
+            strict
+                .blockers
+                .iter()
+                .any(|x| x.code == "singular_risk_medium")
+        );
+        assert!(
+            strict
+                .blockers
+                .iter()
+                .any(|x| x.code == "signed_self_loop_magnitude")
+        );
+        assert!(
+            !strict
+                .blockers
+                .iter()
+                .any(|x| x.code == "m_non_positive_diagonal")
+        );
+        assert_eq!(strict.metrics.graph_readiness.singular_risk_level, "medium");
+        input.policy.allow_medium_singular_risk = true;
+        let allowed = verify_matrix_readiness(&input);
+        assert_eq!(
+            allowed
+                .findings
+                .iter()
+                .filter(|x| x.code == "singular_risk_medium")
+                .count(),
+            1
+        );
+        assert_eq!(
+            allowed
+                .findings
+                .iter()
+                .filter(|x| x.code == "signed_self_loop_magnitude")
+                .count(),
+            1
+        );
+        assert!(!allowed.blockers.iter().any(|x|x.code=="singular_risk_medium"||x.code=="signed_self_loop_magnitude"));
+    }
+
+    #[test]
+    fn diagonal_guard_never_downgrades_high_or_unknown_coverage_risk() {
+        for original in ["high", "", "unknown"] {
+            for amount in [0.999_999_5, -1.5] {
+                let mut input = diagonal_guard_fixture(amount);
+                input.policy.run_factorization = false;
+                input.policy.allow_medium_singular_risk = true;
+                input.coverage.singular_risk.risk_level = original.to_owned();
+                let report = verify_matrix_readiness(&input);
+                assert_eq!(report.status, ReadinessStatus::Failed);
+                assert_eq!(report.metrics.graph_readiness.singular_risk_level, original);
+                let expected = if original == "high" {
+                    "singular_risk_high"
+                } else {
+                    "singular_risk_metadata_invalid"
+                };
+                assert!(report.blockers.iter().any(|x| x.code == expected));
+            }
+        }
+    }
+
+    #[test]
+    fn diagonal_guard_full_self_supply_and_credit_offset_is_not_provider_dilution() {
+        let mut input = diagonal_guard_fixture(0.7);
+        input.policy.run_factorization = false;
+        let graph = input.compiled_graph.as_mut().unwrap();
+        graph.balance_resolutions[0].residual_coefficient = -1.5;
+        graph.balance_resolutions[0].activity_requirement = 1.5;
+        let mut credit = graph.balance_resolutions[0].clone();
+        credit.residual_exchange_internal_id = "3".to_owned();
+        credit.residual_coefficient = 0.8;
+        credit.activity_requirement = -0.8;
+        graph.balance_resolutions.push(credit);
+        let report = verify_matrix_readiness(&input);
+        assert!(
+            !report
+                .findings
+                .iter()
+                .chain(report.blockers.iter())
+                .any(|x| x.code == "raw_self_ratio_diluted")
+        );
+        assert_eq!(
+            report.metrics.graph_readiness.m_non_positive_diagonal_count,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn diagonal_guard_top_n_is_bounded_and_counts_truncation() {
+        let entries = (0..20)
+            .rev()
+            .map(|i| SparseTriplet {
+                row: i,
+                col: i,
+                value: 1.5,
+            })
+            .collect::<Vec<_>>();
+        let r = crate::diagonal::inspect(20, &entries, 1e-12, 0.999_999, None);
+        assert_eq!(r.m_non_positive_diagonal_count, Some(20));
+        assert_eq!(r.non_positive.examples.len(), 8);
+        assert_eq!(r.non_positive.truncated_count, 12);
+        assert_eq!(r.non_positive.redacted_count, 0);
+        assert_eq!(
+            r.non_positive
+                .examples
+                .iter()
+                .map(|x| x.process_idx)
+                .collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>()
+        );
+    }
+
     fn fixture_input(
         snapshot_id: Uuid,
         provider_id: Uuid,
@@ -1688,6 +2303,9 @@ mod tests {
                     legacy_single_reference_target_inferred_count: 0,
                 },
                 singular_risk: SnapshotSingularRisk {
+                    m_non_positive_diagonal_count: None,
+                    m_negative_diagonal_count: None,
+                    m_min_diagonal: None,
                     risk_level: "low".to_owned(),
                     prefilter_diag_abs_ge_cutoff: 0,
                     postfilter_a_diag_abs_ge_cutoff: 0,

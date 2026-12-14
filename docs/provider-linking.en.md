@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Clarified numerical eligibility before provider selection. Existing weights and ordering remain unchanged."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Preserved signed self-links and absolute counts. Added the distinct net diagonal check after routing."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -99,6 +99,8 @@ A[balancing_process_i, dependent_process] += activity_requirement_i
 closure = c_r + sum(c_i * activity_requirement_i) = 0
 M = I - A
 ```
+
+After summing the routed contributions, a net diagonal `M[i,i] = 1 - A[i,i]` at or below `singular_eps` blocks readiness. A negative self coefficient can make the net diagonal greater than one. Retain the existing magnitude policy and report that case as `signed_self_loop_magnitude`. Use the raw self requirement and provider shares to locate the cause, while keeping the routed diagonal authoritative.
 
 `self_loop_cutoff` is a diagnostic threshold for diagonal risk. The solver determines solvability from the complete `M` with genuine diagonal contributions included.
 

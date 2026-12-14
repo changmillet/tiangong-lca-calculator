@@ -15,6 +15,8 @@ whenToUpdate:
   - 当 crates/solver-worker/src/bin/matrix_readiness.rs 的 CLI contract 变化时
   - 当 snapshot_builder 暴露 matrix-readiness artifact 的方式变化时
 checkPaths:
+  - crates/solver-worker/src/diagonal.rs
+  - crates/solver-core/src/validator.rs
   - crates/solver-core/src/productivity.rs
   - crates/solver-core/src/productivity/**
   - crates/solver-worker/src/preflight.rs
@@ -32,8 +34,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. The numerical input excludes purely administrative Process references. Existing matrix report and optional diagnostic formats are unchanged."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Documented signed diagonal metrics, independent guard, compatibility and bounded evidence."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -70,6 +72,19 @@ Provider-link 的运行时决策顺序由 `docs/provider-linking.md` 维护。�
 - `compiled_graph`（可选）：fresh build 时包含以 `(Flow UUID, resolved version)` 标识的技术/报告流以及以 `(Flow UUID, resolved version, exchangeDirection)` 标识的基本流（additive `CompiledFlow.direction`）、`reference_ports`、`balance_resolutions`、`unresolved_balances`，以及兼容的 provider decision projection（含受控避免负荷候选标记 `accepted_avoided_burden_reference` / `rejected_opposite_sign_avoided_burden_reference`）。没有该字段时仍可验证 coverage/compute，但逐边解释证据会为空。
 - `lcia_factor_coverage`（可选 additive `LciaFactorCoverageCounts`）：fresh build 启用 LCIA 且存在基本流观测时传入，用于区分致命覆盖缺陷（`unsupported_direction > 0`、`invalid > 0`）与正常无特征化因子基本流（`unmatched > 0`）。
 - `policy`: provider write percentage、unmatched / unresolved provider 容忍度、singular risk、LCIA factor、factorization 和 negative LCIA anomaly 策略。
+
+## 路由后净对角检查
+
+此项适用于普通就绪检查、快照构建和证书级 Scope Closure。它在已有矩阵上汇总同一过程的有符号自供项 `A[i,i]`，计算 `M[i,i] = 1 - A[i,i]`。缺少自供项时 `A[i,i] = 0`。检查使用原始路由结果，保留负项、重复坐标的合计和既有绝对值计数。即使禁用因子分解或抽样，仍然执行。
+
+- `M[i,i] <= singular_eps` 时产生 `m_non_positive_diagonal` 阻断项。任何风险豁免均不能清除这一项。例如自供为 1.5 时，净对角为 −0.5，矩阵可能可逆，仍须阻断。自供为 1 时，净对角为零。
+- `M[i,i] > singular_eps` 且 `A[i,i] >= self_loop_cutoff` 时，保留正向近奇异的中风险处置。正常自耗如 0.00366 不触发这一项。
+- 分摊前自供比例达到 1、路由权重小于 1 且净对角仍高于容差时，按已核实的交换证据单列 `raw_self_ratio_diluted`。单供应者正负项相抵不能据此推断为多供应分摊。
+- `A[i,i] < 0` 且绝对值达到阈值时，净对角大于一。沿用现有大自环风险策略，单列 `signed_self_loop_magnitude`。普通负向交换本身不触发非正对角阻断。
+
+输入未提供构建配置时采用奇异容差 1e−12 和自环阈值 0.999999。风险级别沿用 `low`、`medium`、`high`。诊断保留历史高风险约束。新覆盖信息和 `metrics.graph_readiness` 提供 `m_non_positive_diagonal_count`、`m_negative_diagonal_count` 和 `m_min_diagonal`。前项按容差计数，负值项只计严格小于零的对角。历史统计缺项保留未知。当前就绪判定始终检查实际供给矩阵。通用 LU 的结构检查、可分解性与计算资格分开记录。
+
+每类 `details.processes` 最多保留 8 个可见过程样例，每例最多 8 个交换。分别报告总数、隐藏数、截断数和交换截断数。身份、版本、参考流、交换内部编号、原始自供比例、分摊权重和供应者数量来自可核实的图证据。没有图时保留矩阵索引和数值，不凭索引推导业务身份。私有过程和错位轴不得输出身份样例。存在多种可能的供应决定时，供应者数量留空。证书级诊断沿用 `matrix_readiness_` 前缀，只有唯一可见且可绑定的过程可以作为来源。诊断不修改原交换、供应者、分摊权重或已存结果。
 
 ## 可选的供给矩阵诊断
 
@@ -139,6 +154,11 @@ v2 报告增加 `preflight`，其独立版本为 `matrix_preflight_report.v1`。
 `provider_closure_multi_unresolved` 的逐边 `failure_reason` 可以是 `lineage_overlap_requires_binding`。它表示 exact-flow、opposite-sign candidates 中同时出现 Lifecycle Model result/component、同一 Model UUID 的不同 revision results，或同一 exact Model 的 alternative results，但当前 exact request root 没有唯一选中其中一个 resulting Process。这里的修复路径是选择 resulting Process root 或修复 Lifecycle Model 数据边界；request/schema 不支持通过 provider weights 覆盖该冲突。Readiness 不得把这种冲突降级为普通 equal/volume fallback；candidate evidence 应保留 Process/model exact identity、lineage relationships 与 rejection reason。
 | `reference_normalization_not_closed` | quantitative reference 存在 missing 或 invalid 计数 | 修复 process reference 后重跑 | 否 |
 | `allocation_fraction_invalid` | 除两个有界 legacy fallback 外，已声明 allocation 的 target、fraction 或 targetless shape 无法按 TIDAS target-aware 规则安全解析，因而产生 invalid 计数 | 修复 allocation target / fraction 声明后重跑 | 否 |
+| `matrix_diagonal_invalid` | 自供坐标或数值、阈值不合法 | 核对实际矩阵与设置 | 否 |
+| `m_non_positive_diagonal` | 路由后 M 的对角值小于或等于容差 | 核对精确过程、参考交换与归一化自供 | 否 |
+| `singular_risk_metadata_invalid` | 风险级别不属于约定枚举 | 还原原始覆盖证据 | 否 |
+| `signed_self_loop_magnitude` | 负自环达到绝对值阈值且未允许中风险 | 复核抵扣和自环依据 | 仅沿用中风险策略 |
+| `raw_self_ratio_diluted` | 分摊前原始自供比例达到 1，分摊后净对角高于容差且未允许中风险 | 核查供应份额 | 仅沿用中风险策略 |
 | `singular_risk_high` | singular risk 为 `high`，且 `allow_high_singular_risk = false` | 修复矩阵结构或人工确认风险 | 是，设置 `allow_high_singular_risk` |
 | `singular_risk_medium` | generic readiness 中 singular risk 为 `medium`，且 `allow_medium_singular_risk = false` | 复核矩阵结构或人工确认风险 | 是，设置 `allow_medium_singular_risk`；证书级 Scope Closure 固定转为 warning |
 | `lcia_factors_missing` | `require_lcia_factors = true` 且 `coverage.matrix_scale.c_nnz = 0` | 补齐 LCIA factors 后重跑 | 是，设置 `require_lcia_factors = false` |
@@ -151,7 +171,7 @@ v2 报告增加 `preflight`，其独立版本为 `matrix_preflight_report.v1`。
 
 `closed` 是默认 policy。`open` / `cutoff` 会让 closure percentage、unmatched 和 multi-unresolved 不再成为 blocker，但不会删除证据；它们产生 warning，报告通常为 `passed` + `manual_review_warnings`。Equal-fallback、reference/allocation、singular、LCIA 和 compute blockers 不因 boundary policy 放宽。
 
-上述默认值属于 generic `matrix_readiness` / snapshot diagnostic contract。Certificate-grade Scope Closure 的调用绑定固定为 `cutoff`，并通过已有 `scope_closure_binding` 显式启用 `allow_medium_singular_risk`：`medium` 仍以 `singular_risk_medium` warning 和完整计数进入 readiness/closure evidence，但不再单独阻断数值 snapshot 或证书；`high`、实际 factorization/sample solve 失败和非有限计算仍 fail closed。冻结输入若为 `closed` 或 `open`，Worker 在进入 scan/build 前以 `scope_closure_boundary_policy_must_be_cutoff` 拒绝；在 `cutoff` 下，closure percentage、unmatched provider 与 multi-unresolved 只保留为 warning/evidence。通用 CLI 仍可显式运行 `closed/open/cutoff`，并默认继续阻断 medium，因此本报告的三策略 schema 和历史可读性不变。
+上述默认值属于 generic `matrix_readiness` / snapshot diagnostic contract。Certificate-grade Scope Closure 的调用绑定固定为 `cutoff`，并通过已有 `scope_closure_binding` 显式启用 `allow_medium_singular_risk`：`medium` 按具体原因和完整计数进入 readiness/closure evidence，但不再单独阻断数值 snapshot 或证书；`high`、实际 factorization/sample solve 失败和非有限计算仍 fail closed。冻结输入若为 `closed` 或 `open`，Worker 在进入 scan/build 前以 `scope_closure_boundary_policy_must_be_cutoff` 拒绝；在 `cutoff` 下，closure percentage、unmatched provider 与 multi-unresolved 只保留为 warning/evidence。通用 CLI 仍可显式运行 `closed/open/cutoff`，并默认继续阻断 medium，因此本报告的三策略 schema 和历史可读性不变。
 
 ## Findings
 
@@ -163,6 +183,7 @@ v2 报告增加 `preflight`，其独立版本为 `matrix_preflight_report.v1`。
 | --- | --- | --- |
 | `provider_closure_no_input_edges` | `warning` | snapshot 没有 input edges 可检查 provider closure |
 | `technosphere_boundary_unresolved_permitted` | `warning` | `open` / `cutoff` 显式允许一个或多个 unresolved balance；details 保留 policy 和 evidence count |
+| `signed_self_loop_magnitude`、`raw_self_ratio_diluted` | `warning` | 允许中风险时保留大负自环或分摊前自供的独立原因与有界样例 |
 | `singular_risk_medium` | `warning` | policy 显式允许 medium singular risk；证书级 Scope Closure 固定采用该策略并保留对角线风险计数 |
 | `singular_risk_observed` | `info` | singular risk level 不是 `low` / `medium` / `high` 中的已知值 |
 | `biosphere_entries_missing` | `warning` | `coverage.matrix_scale.b_nnz = 0`，结果可能缺少环境流信息 |

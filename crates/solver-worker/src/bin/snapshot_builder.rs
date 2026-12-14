@@ -6399,6 +6399,18 @@ fn assemble_sparse_payload_with_selection(
         technosphere_entries.push(SparseTriplet { row, col, value });
     }
 
+    let signed_diagonal = solver_worker::diagonal::inspect(
+        process_count_i32,
+        &technosphere_entries,
+        singular_eps,
+        self_loop_cutoff,
+        Some(compiled_graph),
+    );
+    anyhow::ensure!(
+        signed_diagonal.invalid_reason.is_none(),
+        "invalid routed diagonal or tolerance"
+    );
+
     let mut diag_a = HashMap::<i32, f64>::new();
     for t in &technosphere_entries {
         if t.row == t.col {
@@ -6430,9 +6442,17 @@ fn assemble_sparse_payload_with_selection(
         m_min_abs_diag = 0.0;
     }
 
-    let risk_level = if m_zero_diag_count > 0 {
+    let risk_level = if signed_diagonal
+        .m_non_positive_diagonal_count
+        .is_some_and(|n| n > 0)
+    {
         "high".to_owned()
-    } else if prefilter_diag_ge_cutoff > 0 || a_diag_ge_cutoff > 0 {
+    } else if signed_diagonal
+        .near_positive_diagonal_count
+        .is_some_and(|n| n > 0)
+        || signed_diagonal.diluted_self.total_count > 0
+        || signed_diagonal.negative_self_magnitude.total_count > 0
+    {
         "medium".to_owned()
     } else {
         "low".to_owned()
@@ -6572,6 +6592,9 @@ fn assemble_sparse_payload_with_selection(
                 .legacy_single_reference_target_inferred_count,
         },
         singular_risk: SnapshotSingularRisk {
+            m_non_positive_diagonal_count: signed_diagonal.m_non_positive_diagonal_count,
+            m_negative_diagonal_count: signed_diagonal.m_negative_diagonal_count,
+            m_min_diagonal: signed_diagonal.m_min_diagonal,
             risk_level,
             prefilter_diag_abs_ge_cutoff: prefilter_diag_ge_cutoff,
             postfilter_a_diag_abs_ge_cutoff: a_diag_ge_cutoff,
@@ -12966,7 +12989,14 @@ mod tests {
             static_bundle: None,
         };
 
-        for (amount, expected_risk_count) in [(0.5, 0), (1.0, 1), (1.25, 1)] {
+        for (amount, expected_risk_count) in [
+            (0.00366, 0),
+            (0.5, 0),
+            (0.999_999_5, 1),
+            (1.0, 1),
+            (1.25, 1),
+            (-1.5, 1),
+        ] {
             graph.technosphere_edges = vec![CompiledTechnosphereEdge {
                 provider_idx: 0,
                 consumer_idx: 0,
@@ -12990,6 +13020,28 @@ mod tests {
             )
             .expect("assemble retained diagonal");
 
+            assert_eq!(
+                built.coverage.singular_risk.m_non_positive_diagonal_count,
+                Some(i64::from(1.0 - amount <= 1e-12))
+            );
+            assert_eq!(
+                built.coverage.singular_risk.m_negative_diagonal_count,
+                Some(i64::from(amount > 1.0))
+            );
+            assert_close(
+                built.coverage.singular_risk.m_min_diagonal.unwrap(),
+                1.0 - amount,
+            );
+            assert_eq!(
+                built.coverage.singular_risk.risk_level,
+                if amount >= 1.0 {
+                    "high"
+                } else if amount >= 0.999_999 || amount <= -0.999_999 {
+                    "medium"
+                } else {
+                    "low"
+                }
+            );
             assert_eq!(built.data.technosphere_entries.len(), 1);
             assert_eq!(built.data.technosphere_entries[0].row, 0);
             assert_eq!(built.data.technosphere_entries[0].col, 0);
@@ -21867,7 +21919,7 @@ mod tests {
         );
 
         // 2. Large negative self-loop from avoided-burden self-credit (A_ii = -1.5, |A_ii| >= cutoff):
-        // caught as medium singular risk blocker by self_loop_cutoff safeguard.
+        // The signed M_ii is 2.5: retain the magnitude safeguard without calling it non-positive or near-singular.
         let p_neg_loop = test_process_row(
             Uuid::from_u128(0xC02_9102),
             "negative-self-loop",
@@ -21917,13 +21969,59 @@ mod tests {
                 .prefilter_diag_abs_ge_cutoff,
             1
         );
+        assert_eq!(
+            built_neg
+                .coverage
+                .singular_risk
+                .m_non_positive_diagonal_count,
+            Some(0)
+        );
+        assert_close(
+            built_neg.coverage.singular_risk.m_min_diagonal.unwrap(),
+            2.5,
+        );
         assert_eq!(built_neg.readiness.status, ReadinessStatus::Failed);
         assert!(
             built_neg
                 .readiness
                 .blockers
                 .iter()
-                .any(|blocker| blocker.code == "singular_risk_medium")
+                .any(|b| b.code == "signed_self_loop_magnitude")
+        );
+        assert!(
+            !built_neg
+                .readiness
+                .blockers
+                .iter()
+                .any(|b| b.code == "m_non_positive_diagonal" || b.code == "singular_risk_medium")
+        );
+        let mut certificate_config = test_snapshot_build_config("tidas-reference-allocation-v5");
+        certificate_config.scope_closure_binding =
+            Some(frozen_scope_closure_snapshot("scope_only", "cutoff", "discovery").0);
+        let certificate = solver_worker::readiness::verify_matrix_readiness(
+            &solver_worker::readiness::MatrixReadinessInput {
+                schema_version: "matrix_readiness_input.v2".to_owned(),
+                snapshot_id: Some(built_neg.data.model_version),
+                policy: matrix_readiness_policy(&certificate_config, false),
+                config: Some(certificate_config),
+                coverage: built_neg.coverage.clone(),
+                payload: built_neg.data.clone(),
+                compiled_graph: Some(built_neg.compiled_graph.clone()),
+                lcia_factor_coverage: None,
+            },
+        );
+        assert_eq!(certificate.status, ReadinessStatus::Passed);
+        assert!(
+            certificate
+                .findings
+                .iter()
+                .any(|b| b.code == "signed_self_loop_magnitude")
+        );
+        assert!(
+            !certificate
+                .blockers
+                .iter()
+                .any(|b| b.code == "m_non_positive_diagonal")
         );
     }
 
