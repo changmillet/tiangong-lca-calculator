@@ -42,8 +42,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. Updated calculation identity and replay checks for exact JSON round trips."
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Added older exact-root, visibility, binding and compatibility checks."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -92,6 +92,10 @@ cargo fmt --all -- --check
 ```
 
 Treat the last two commands as non-negotiable hard gates after code changes.
+
+### Exact requested Process revisions
+
+Run `cargo test -p solver-worker --bin snapshot_builder` and `cargo test -p solver-worker --test provider_impact_cli`. Include older public roots with newer public or actor-owned draft versions, permitted owner drafts, changed ownership, review and team restrictions, excluded states, duplicate identities, same-UUID background conflicts and missing versions. Compare the selected axis and reference ports in dependency traversal and final compilation. Check stable legacy configuration bytes with no supplemental root, and fingerprint sensitivity to a supplemental source change. An unchanged aggregate score alone cannot establish root identity.
 
 ### Routed self-supply and readiness
 

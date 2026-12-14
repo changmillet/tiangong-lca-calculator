@@ -28,8 +28,8 @@ checkPaths:
   - docs/agents/contracts/scope-closure-provider-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-owned-result.v1.schema.json
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. The opaque calculation identity changes. File partitions, publication fences and logical hashing rules are unchanged."
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Verified that the certificate-owned frozen axis and administrative evidence retain their current semantics."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

@@ -34,8 +34,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. 明确矩阵数值的二进制双精度往返要求，保留报告格式及阈值。"
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Provider evidence continues to reflect actual eligibility on the selected numerical axis."
 related:
   - AGENTS.md
   - .docpact/config.yaml

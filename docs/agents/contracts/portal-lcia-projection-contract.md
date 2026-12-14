@@ -26,8 +26,8 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. Projection framing and stored hash checks remain intact. Source decoding preserves binary64 values."
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Verified the projection identity boundary. This change does not introduce a multi-version UUID axis."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

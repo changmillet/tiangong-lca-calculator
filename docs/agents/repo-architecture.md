@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. Documented the JSON precision rule for numeric snapshot and source payloads."
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Documented supplemental root membership, provider role and evidence."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -186,6 +186,10 @@ The shared claim transport lives in `crates/solver-worker/src/worker_jobs/claim.
 `crates/solver-worker/src/ai/runner.rs` and `crates/solver-worker/src/bin/ai_worker.rs` own the reusable `worker_queue=ai` runtime. The runner claims only the dedicated AI queue, maintains lease heartbeats, dispatches exact job-kind/schema pairs, and writes versioned terminal results. It uses a queue-only database pool and does not instantiate solver S3/AppState.
 
 `ai.tidas_suggestion` is the first handler, not the process identity. It loads Process and Flow strict-authoring rules from the integrity-locked unified Rust `tidas` CLI before claiming work, binds exact ruleset/catalog/model configuration versions into results, and calls an OpenAI-compatible provider through bounded `reqwest` requests. Each existing rule path is processed independently with bounded Tokio concurrency; valid successful paths survive other path failures, while all-path failure preserves the original dataset. This is advisory transformation only and never writes Process/Flow rows. See `docs/ai-worker-contract.md`.
+
+### Exact roots of a request-scoped build
+
+The ordinary builder first loads its default eligible candidates. `snapshot_builder/requested_versions.rs` separately retrieves any missing exact Process root under the same scope, verifies its eligibility and records its identity and source digest in the build configuration. A supplemental Process can anchor the requested calculation without entering unrelated implicit provider pools. The final axis is checked before fingerprinting and reuse. The frozen certificate path retains its existing manifest-bound selection.
 
 ### Scope closure and certificate-bound build
 

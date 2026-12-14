@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. The shared numerical identity changes. Selection and weighting policies remain unchanged."
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Separated a requested Process revision from membership in the default provider pool."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -72,6 +72,10 @@ Ordinary public calculations admit Processes with `state_code = 100`. An owner-d
 Worker indexes quantitative reference exchanges by `(Flow UUID, resolved version)`. An explicit `@version` resolves exactly. An omitted version is resolved once within snapshot visibility and then frozen. Several revisions of the same UUID can coexist when actually used. Standard demand/supply balancing requires matching Flow identity, compatible units, and a reference coefficient `c_i` opposite in sign to `c_r` (`BalanceSignMode::OppositeSignOnly`, yielding nonnegative activity requirements). For controlled avoided-burden exchanges—strictly limited to net-negative `Product` `Input` exchanges (avoided product credit) and net-negative `Waste` `Output` exchanges (avoided waste treatment credit)—Worker applies `BalanceSignMode::AvoidedBurdenSameSign`, requiring `c_i` to share the sign of `c_r` and yielding nonpositive activity requirements `activity_requirement_i = (-c_r / c_i) * w_i <= 0` so `c_r + sum(c_i * activity_requirement_i) = 0`. Positive non-reference co-product `Output` exchanges always remain `OppositeSignOnly` and are never falsely credited. Listing the Flow only in a non-reference exchange does not qualify a Process to supply it.
 
 To check the sign convention, `Waste Input +1000` and `Waste Output -1000` both give a raw coefficient of `−1000` and can balance a positive residual after normalization. `Waste Output +1000` normalizes to `+1` and can balance a negative residual. An eligible reference in the dependent Process itself can also participate. If selected, its contribution enters the diagonal `A[i,i]`.
+
+## Exact request roots and implicit suppliers
+
+When the ordinary candidate query selects a later revision, an independently authorized, exact older root may be added solely to satisfy the request. Its presence alone never contributes another implicit provider or changes the default geographical tier. Preserve explicitly selected model results under their existing rules. Apply the same test during closure traversal and final compilation. If the final axis would contain two versions of one Process UUID, reject the incompatible scope explicitly. Choosing the older root does not fix the entire background to its year.
 
 ## Select providers and determine shares
 

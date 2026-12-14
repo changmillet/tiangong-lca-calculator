@@ -15083,7 +15083,17 @@ mod tests {
     #[test]
     fn legacy_snapshot_config_bytes_before_requested_root_evidence() {
         let config = test_snapshot_build_config("tidas-reference-allocation-v5");
-        let bytes = serde_json::to_vec(&config).unwrap();
+        // The legacy digest was recorded before Worker #433. Pin that exact
+        // calculation identity here so future policy changes stay independent
+        // of the serialization contract for requests without supplements.
+        let mut prior = config.clone();
+        let previous = "a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567";
+        prior.calculation_fingerprint = Some(previous.to_owned());
+        let bytes = serde_json::to_vec(&prior).unwrap();
+        let expected_current = String::from_utf8(bytes.clone())
+            .unwrap()
+            .replace(previous, solver_worker::calculation_contract::fingerprint());
+        assert_eq!(serde_json::to_string(&config).unwrap(), expected_current);
         assert_eq!(
             super::sha256_bytes(&bytes),
             "771b43ec62d123a752f0208437f9a481a8f1feeecf5137223f8d7949d2eaf4d1"

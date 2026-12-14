@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. 供应组合仍沿用原有规则。数值读取统一使用可往返的二进制双精度策略。"
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. 请求特定过程版本不会自动为该历史版本增加供应份额。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md
