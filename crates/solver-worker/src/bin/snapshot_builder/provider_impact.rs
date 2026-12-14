@@ -83,6 +83,10 @@ struct Baseline {
     /// Already selected exact revisions. The diagnostic does not assert online selection truth.
     effective_processes: Vec<RequestRootProcess>,
     request_roots: Vec<RequestRootProcess>,
+    /// The legacy full-latest-census profile cannot reconstruct a root-only supplement.
+    /// Accept the explicit evidence field only to refuse unsupported reconstruction truthfully.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    requested_root_supplements: Vec<solver_worker::snapshot_artifacts::RequestedRootSupplement>,
     /// Explicit frozen answers for references whose Flow version was omitted.
     omitted_flow_resolutions: Vec<FlowResolution>,
     documents: Vec<Document>,
@@ -376,6 +380,7 @@ impl FrozenSources {
 impl Document {
     fn process_row(&self) -> ProcessRow {
         ProcessRow {
+            implicit_provider_eligible: true,
             id: self.identity.id,
             version: self.identity.version.clone(),
             model_id: self.model_id,
@@ -492,6 +497,10 @@ fn validate_contract(
     ensure!(
         input.baseline_sha256 == baseline_hash,
         "frozen baseline hash drift"
+    );
+    ensure!(
+        input.baseline.requested_root_supplements.is_empty(),
+        "root_only_snapshot_reconstruction_unsupported: the full-latest-census profile cannot replace or infer exact-root provider roles"
     );
     ensure!(
         input.baseline.native_policy == native_policy(),

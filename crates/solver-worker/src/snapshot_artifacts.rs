@@ -54,6 +54,16 @@ pub struct ScopeClosureSnapshotBinding {
     pub closure_bundle_hash: String,
 }
 
+/// Read-only provenance of an authorized exact root absent from default candidates.
+/// This is a restriction record, never permission to add an implicit provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestedRootSupplement {
+    pub process_id: Uuid,
+    pub process_version: String,
+    pub source_json_sha256: String,
+}
+
 /// Snapshot build options persisted in artifact metadata.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotBuildConfig {
@@ -98,6 +108,10 @@ pub struct SnapshotBuildConfig {
     /// Explicit request roots for request-scoped graph builds.
     #[serde(default)]
     pub request_roots: Vec<RequestRootProcess>,
+    /// `exact-root-supplement.v1`: source-bound root-only admission, authored by the loader.
+    /// Empty on old configurations and ordinary requests needing no supplement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requested_root_supplements: Vec<RequestedRootSupplement>,
     /// Process cap (`0` means unlimited).
     pub process_limit: i32,
     /// Provider matching mode.
@@ -1140,6 +1154,7 @@ mod tests {
             lcia_method_factor_source: None,
             selection_mode: SnapshotSelectionMode::FilteredLibrary,
             request_roots: Vec::new(),
+            requested_root_supplements: Vec::new(),
             process_limit: 0,
             provider_rule: "strict_unique_provider".to_owned(),
             provider_candidate_eligibility_mode: "reference_output_only".to_owned(),

@@ -105,6 +105,7 @@ fn fixture() -> Value {
             .map(|n| RequestRootProcess::new(id(n), VERSION))
             .collect(),
         request_roots: vec![RequestRootProcess::new(id(3), VERSION)],
+        requested_root_supplements: Vec::new(),
         omitted_flow_resolutions: Vec::new(),
         documents,
         models: Vec::new(),
@@ -600,4 +601,18 @@ async fn unused_overlay_cannot_disappear_from_final_evidence() {
     add_overlay(&mut input, 104, |_| {});
     let error = run_value(input).await.unwrap_err().to_string();
     assert!(error.contains("absent from native source evidence"));
+}
+
+#[test]
+fn root_only_snapshot_never_replays_as_the_legacy_latest_census() {
+    let mut value = fixture();
+    value["baseline"]["requested_root_supplements"] = json!([{
+        "process_id":id(3),"process_version":VERSION,"source_json_sha256":"a".repeat(64)
+    }]);
+    rehash(&mut value);
+    let err = validate_input(value, WORKER_HASH).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("root_only_snapshot_reconstruction_unsupported")
+    );
 }

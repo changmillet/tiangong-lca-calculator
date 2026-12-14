@@ -6116,6 +6116,7 @@ mod tests {
                 lcia_method_factor_source: None,
                 selection_mode: crate::graph_types::SnapshotSelectionMode::FilteredLibrary,
                 request_roots: Vec::new(),
+                requested_root_supplements: Vec::new(),
                 process_limit: 0,
                 provider_rule: "split_by_process_volume".to_owned(),
                 provider_candidate_eligibility_mode: "opposite_sign_reference_port".to_owned(),
