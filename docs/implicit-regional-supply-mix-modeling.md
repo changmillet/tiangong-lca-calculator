@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. 明确缺失年供应量的标志文本和真实数量的区别，保留现行地域顺序及缺失时的权重。"
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. 区分离线权重比较与已采用的供应组合。保留地理和原始年量证据。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md
@@ -90,3 +90,7 @@ a_i = (-c_r / c_i) * w_i        c_r + sum(c_i * a_i) = 0
 “部分终止系统”描述保存下来的 Process 清单边界。下游计算可以按 `closed` 策略使用这份 Process：只要其开放交换都能链接，就满足这项闭合要求。若仍有待平衡量，普通快照默认的 `closed` 策略会阻断就绪检查；`open` 允许保留未闭合交换，`cutoff` 允许按声明的边界截断。后两者均须保留警告及逐笔记录。用于完整性认证的 Scope Closure 工作流固定采用 `cutoff`，缺少供应者会留下诊断记录，单凭这一点不会阻断证书。
 
 解释结果时，先确认哪些供应关系已由 Model 指定，再对自动链接核对 Flow 版本、候选过程、供应区域的来源和选中层级、产量权重及其回退、最终份额和未闭合量。链接成功说明计算找到了平衡这笔交换的方式。若研究指定了供应商，可以在 Model 中连接相应过程。若研究采用区域平均供应，则应核对选中过程的年份、技术和市场覆盖程度，再判断所得份额能否代表研究对象。
+
+## 如何解释诊断份额
+
+在可选的[离线对照](matrix-readiness-report-contract.md)中，年度量必须为正且有限，单位可比，并明确年度周期。例如同层两个供应者分别提供 1 t/year 和 500 kg/year，换算到千克基准后份额为 2/3 和 1/3。若其中一条带有缺失占位或仅供归一化的备注，诊断改用各 1/2。与原份额一致也不能证明年量可比，不能据此更换供应者。

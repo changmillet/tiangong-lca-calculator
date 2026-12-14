@@ -41,9 +41,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Added v1 and v2 parity, drift rejection and an opt-in large historical family check. Worker #426 reviewed empty provider demand. Added empty input, missing evidence, conflicting coverage and nonempty controls. Worker #428. Added literal marker, valid quantity, fallback, snapshot and prepared-input checks for the new calculation identity."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Added focused diagnostic and compatibility checks before the workspace tests."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -92,6 +92,18 @@ cargo fmt --all -- --check
 ```
 
 Treat the last two commands as non-negotiable hard gates after code changes.
+
+### Offline productivity and provider diagnostics
+
+```bash
+cargo test -p solver-core productivity
+cargo test -p solver-worker --lib provider_volume
+cargo test -p solver-worker --test productivity_preflight
+cargo test -p solver-worker --bin snapshot_builder
+cargo test -p solver-worker --test provider_impact_cli
+```
+
+Exercise both the unchanged default command and the explicit request in the [matrix readiness contract](../matrix-readiness-report-contract.md). Check the nested policy outcome, independent LU state, forward and transpose residuals, signed evidence, unchanged frozen shares and protected infrastructure. A successful CLI invocation only confirms report generation. Replaying a sparse archive cannot establish provider or publication readiness.
 
 ### Study method assessment qualification
 

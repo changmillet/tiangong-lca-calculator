@@ -28,9 +28,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
-lastReviewedNote: "Worker #426 reviewed empty provider demand. An empty denominator can retain just the provider warning. Review remains informational. Worker #428. Review calculations consume the Worker provider-volume correction without a new report or admission status."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Reviewed the separate local matrix diagnostic. The review queue and quality runner retain their current contracts."
 related:
   - AGENTS.md
   - .docpact/config.yaml

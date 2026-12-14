@@ -44,9 +44,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. The optional local transport leaves numerical eligibility, calculation identity, online execution and release ownership unchanged. Worker #426 reviewed empty provider demand. Repository ownership, branch eligibility and release authority remain unchanged. Worker #428. Reviewed the explicit annual-volume marker fix. Worker ownership, separate activation, snapshot history and delivery gates remain unchanged."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Verified repository boundaries and local gates for an optional immutable diagnostic."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md

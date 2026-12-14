@@ -23,9 +23,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder.rs
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. 列出年供应量的两个明确缺失标志，核对正常正数、后续语言和缺失回退规则。"
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. 明确诊断中引用绑定、候选分层和年度证据边界。快照中的现有链接与指纹保留。"
 related:
   - docs/provider-linking.en.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -157,3 +157,7 @@ Worker 仅为最终过程依赖集合实际引用的 Flow 版本分配矩阵索�
 分配规则也有独立的版本约束。采用 `tidas-reference-allocation-v5` 的新计算检查已存分配标识，证书范围与冻结的数据快照均须声明兼容版本。部署时需配套采用生成该标识的 Database 和 Edge 版本；历史分配产物仍可解码和读取。
 
 Worker 同时预置了严格显式启用（默认关闭）的交换级 `common:other -> tiangong:defaultProvider` 链接原语及多产出副产品分配守恒解析器（`resolve_all_co_product_allocations`）。在 [显式 defaultProvider 与多产出副产品解析 RFC](rfc-explicit-provider-and-multi-output.md) 所列的跨仓库 schema、数据库与矩阵轴前提条件完成前，默认 `signed-flow-balance-v1` 与 `tidas-reference-allocation-v5` 快照构建与计算契约保持不变。
+
+## 供应份额的离线对照
+
+[`matrix_readiness --preflight`](matrix-readiness-report-contract.md) 可将快照原份额与诊断份额对照。唯一的显式供应者或已选模型结果优先。自动选择只保留通过符号和谱系检查的参考交换，优先采用与消费者模型标识及版本精确相同的候选，再在剩余集合内选择最优地理层级。单个供应者保留全部份额。同层存在多个候选时，需要每个候选都有可比的年度观测。任一候选不合格，诊断按同层等权并报告原因。数值计算仍使用冻结图，保留未解决的选择。

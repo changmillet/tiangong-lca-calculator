@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Distinguish explicitly missing volume from real production and retain fallback-to-one within the existing tier."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Distinguished diagnostic annual comparisons from adopted mixes and retained the original regional evidence."
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md
@@ -89,3 +89,7 @@ Changing the mix can change which processes are used and their environmental imp
 “Partly terminated system” describes the boundary of the saved Process inventory. A downstream calculation can use that Process under `closed`. If all its open exchanges link, it satisfies this closure requirement. An unresolved residual blocks readiness under the ordinary snapshot default of `closed`. The `open` policy allows an unresolved exchange to remain at the boundary, and `cutoff` permits truncation at a declared boundary. Both retain warnings and per-exchange evidence. Certificate-grade Scope Closure freezes `cutoff`, so a missing provider produces diagnostic evidence and does not by itself block the certificate.
 
 To interpret a result, establish which supply relationships the Model specified. For automatic links, inspect the Flow revision, candidate Processes, source of the supply region, selected tier, volume weights and fallbacks, final shares and unresolved quantities. A successful link establishes a way to balance the exchange. If the study specifies a supplier, connect the corresponding Process in the Model. If the study calls for regional average supply, check the vintage, technology and market coverage of the selected Processes before treating their shares as representative.
+
+## Interpreting a diagnostic mix
+
+In the optional [offline comparison](matrix-readiness-report-contract.md), annual quantities must have positive finite values, compatible units and an explicit annual period. For two suppliers of the same tier, 1 t/year and 500 kg/year give shares of 2/3 and 1/3 on a kg basis. A missing marker or a normalization comment instead leads to a diagnostic split of 1/2 each. Agreement with the observed shares alone does not establish comparable annual production or justify a change in suppliers.

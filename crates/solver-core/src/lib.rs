@@ -2,6 +2,7 @@
 
 mod cache;
 mod data_builder;
+pub mod productivity;
 mod service;
 mod validator;
 
