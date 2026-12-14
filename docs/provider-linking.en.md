@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. Preserved signed self-links and absolute counts. Added the distinct net diagonal check after routing."
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. The shared numerical identity changes. Selection and weighting policies remain unchanged."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md

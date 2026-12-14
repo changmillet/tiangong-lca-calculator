@@ -42,8 +42,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. Documented numerical, policy, legacy and private-evidence regressions."
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. Updated calculation identity and replay checks for exact JSON round trips."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -268,11 +268,15 @@ and replacement, one-attempt recovery, and preservation of another checked-out
 connection. The ordinary unit suite marks this infrastructure test ignored; the
 explicit CI gate must run it. It does not prove hosted-pooler deployment.
 
+### JSON number precision
+
+Run `cargo test -p solver-worker --lib roundtrip` with the locked dependency graph. Check a small positive and negative value, adjacent binary64 values, subnormals, signed zero, finite extremes and integer bounds. Exercise actual HDF5 encode/decode, the compressed source-closure sidecar and the canonical bundle writer. Preserve the stored digest while changing an input by one representable step in each direction. Both alterations must fail. Compare frozen operators by coordinate and full unit-demand scores before inferring materiality. Measure input parsing separately from solver time. Use `calculation_contract` with no arguments to inspect the identity offline.
+
 ### Nonregional LCIA source defaults
 
 Run the baseline gates plus the `nonregional_`, `c01_`, and `c02_` snapshot-builder tests and the library `lcia_nonregional`, `calculation_contract`, `calculation_evidence`, `signed_flow`, `readiness`, `db`, `queue`, and `snapshot_source_closure` tests. Cover exact `(flow_id, flow_version, exchangeDirection)` biosphere `B` / LCIA `C` axis separation across both Mode A (`directional_lcia = false`) and Mode B (`directional_lcia = true`), dual-direction opposite-sign CFs (e.g., Water use), zero wrong-direction characterization on Output-only CFs, preservation of historical `unique_supported_direction_by_flow` replay only when `biosphere_axis_policy` is absent, fatal (`unsupported_direction > 0`, `invalid > 0`) versus normal (`unmatched > 0`) LCIA coverage separation across readiness/build/reuse/solve gates, isolation of global `private.lca_active_snapshots` from `include_user_id`/`data_scope`/`request_roots` builds, same-process net exchange merging and controlled avoided-burden balancing (`BalanceSignMode::AvoidedBurdenSameSign` for negative Product Input and negative Waste Output while leaving positive co-product Outputs uncredited and preserving singular/self-loop safeguards), and calculation contract fingerprint invalidation.
 
-For `sparse-signed-flow-balance.v3` with `lcia_static_cache 1.2.5`, inspect the built `calculation_contract` binary with no arguments and verify `a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567`. Run the `annual_volume_` and `split_by_process_volume_` tests. Verify that both explicit missing markers fall back to 1 when no language supplies a value and that 9999 remains a valid measured quantity. Check rejection of `00cd4be0…` and `63db28fd…` for new computation, reuse and Study prepared inputs, with historical snapshot decoding intact. Run the `small_nonzero_entries` and `c01_ordinary_solver` tests to exercise tiny signed coefficients, exact cancellation, amplification, cached unit and batch solves, and both coverage settings. Keep deployment and activation separate from these offline checks.
+For `sparse-signed-flow-balance.v3` with `lcia_static_cache 1.2.5`, inspect the built `calculation_contract` binary with no arguments and verify `c786725f43ea793a8752fe18fe262f59b2d6991a55a2217e4fa54fb9f7ede51d`. Run the `annual_volume_` and `split_by_process_volume_` tests. Verify that both explicit missing markers fall back to 1 when no language supplies a value and that 9999 remains a valid measured quantity. Check rejection of `a04ab5d9…`, `00cd4be0…` and `63db28fd…` for new computation, reuse and Study prepared inputs, with historical snapshot decoding intact. Run the `small_nonzero_entries` and `c01_ordinary_solver` tests to exercise tiny signed coefficients, exact cancellation, amplification, cached unit and batch solves, and both coverage settings. Keep deployment and activation separate from these offline checks.
 
 Verify the checked-in prepared defaults against the original Data checkout and unchanged Platform cache (both are read-only):
 

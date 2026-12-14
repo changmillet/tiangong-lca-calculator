@@ -1246,7 +1246,7 @@ mod tests {
                 SparseTriplet {
                     row: 0,
                     col: 1,
-                    value: 0.1,
+                    value: 0.357_48,
                 },
                 SparseTriplet {
                     row: 1,
@@ -1263,13 +1263,13 @@ mod tests {
                 SparseTriplet {
                     row: 1,
                     col: 1,
-                    value: -2.0,
+                    value: -8.661_384_974_842_192e-10,
                 },
             ],
             characterization_factors: vec![SparseTriplet {
                 row: 0,
                 col: 1,
-                value: 3.5,
+                value: 1.0_f64.next_down(),
             }],
         };
 
@@ -1292,6 +1292,24 @@ mod tests {
         assert_eq!(decoded.snapshot_id, snapshot_id);
         assert_eq!(decoded.config, config);
         assert_eq!(decoded.coverage, coverage);
+        // HDF5 stores the JSON envelope as bytes. A one-bit decoding change
+        // alters the original numerical operator even if its SHA still matches.
+        for (read, original) in [
+            (
+                decoded.payload.technosphere_entries[0],
+                payload.technosphere_entries[0],
+            ),
+            (
+                decoded.payload.biosphere_entries[1],
+                payload.biosphere_entries[1],
+            ),
+            (
+                decoded.payload.characterization_factors[0],
+                payload.characterization_factors[0],
+            ),
+        ] {
+            assert_eq!(read.value.to_bits(), original.value.to_bits());
+        }
         assert_eq!(decoded.payload, payload);
         assert!(decoded.compiled_graph.is_none());
 

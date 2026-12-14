@@ -32,8 +32,8 @@ checkPaths:
   - scripts/run_scope_closure_external_qualification.sh
   - scripts/run_scope_closure_provider_qualification.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. Added the unconditional signed diagonal gate and the bounded visible evidence projection."
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. Versioned JSON number decoding in the calculation descriptor and preserved archived evidence."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -319,7 +319,9 @@ Live integration proof, when available, must use isolated non-production databas
 
 ## Calculation implementation identity
 
-`calculation_contract.rs` owns an immutable descriptor of numerical eligibility (`public-numerical-state-100-excluding-result-120:v1`, unchanged), default provider linking (`volume-lineage-evidence-v2`), annual volume parsing (`annual_volume_policy = explicit-missing-volume.v1`), directional biosphere/LCIA axis (`biosphere_axis_policy = flow-version-direction-v1`), allocation and solver semantics (`solver_semantics = sparse-signed-flow-balance.v3`), source-fingerprint schema, LCIA selection and the exact prepared-default bytes. For the pinned `lcia_static_cache 1.2.5`, the source build emits the opaque SHA-256 `calculation_fingerprint` of `a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567`.
+`calculation_contract.rs` owns an immutable descriptor of numerical eligibility (`public-numerical-state-100-excluding-result-120:v1`, unchanged), default provider linking (`volume-lineage-evidence-v2`), annual volume parsing (`annual_volume_policy = explicit-missing-volume.v1`), directional biosphere/LCIA axis (`biosphere_axis_policy = flow-version-direction-v1`), allocation and solver semantics (`solver_semantics = sparse-signed-flow-balance.v3`), JSON number decoding (`json_number_policy = binary64-roundtrip.v1`), source-fingerprint schema, LCIA selection and the exact prepared-default bytes. For the pinned `lcia_static_cache 1.2.5`, the source build emits the opaque SHA-256 `calculation_fingerprint` of `c786725f43ea793a8752fe18fe262f59b2d6991a55a2217e4fa54fb9f7ede51d`.
+
+The earlier build `a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567` could decode a finite JSON float as a neighboring binary64 number. This affects the JSON envelope inside an HDF5 snapshot as well as document values in compressed source evidence. The round-trip policy preserves finite binary64 values across serialization. Stored digests remain authoritative. A changed document must still fail verification. Reading a historical object does not grant permission to run a new calculation under its former identity.
 
 The earlier identity `00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f` treated explicit missing annual-volume markers as measurements. The new identity follows the [provider missing-volume rules](provider-linking.en.md). Retain earlier archived artifacts and rebuild affected inputs before new computation.
 

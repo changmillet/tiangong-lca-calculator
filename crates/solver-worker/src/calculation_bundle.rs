@@ -2732,6 +2732,83 @@ mod tests {
     }
 
     #[test]
+    fn canonical_source_closure_roundtrip_preserves_binary64_bits() {
+        let values = [
+            8.661_384_974_842_192e-10_f64,
+            0.357_48,
+            -1e-22,
+            0.0,
+            -0.0,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            f64::MIN,
+            1.0_f64.next_down(),
+            1.0_f64.next_up(),
+        ];
+        let source = json!({"inputs":[{"measurements":values}],"ids":[u64::MAX,i64::MIN]});
+        let bytes = canonical_value_json_bytes(&source).unwrap();
+        let roundtrip: Value = serde_json::from_slice(&bytes).unwrap();
+        for (i, x) in values.iter().enumerate() {
+            assert_eq!(
+                roundtrip["inputs"][0]["measurements"][i]
+                    .as_f64()
+                    .unwrap()
+                    .to_bits(),
+                x.to_bits()
+            );
+        }
+        assert_eq!(canonical_value_json_bytes(&roundtrip).unwrap(), bytes);
+        assert_eq!(roundtrip["ids"][0].as_u64(), Some(u64::MAX));
+        assert_eq!(roundtrip["ids"][1].as_i64(), Some(i64::MIN));
+    }
+
+    #[test]
+    fn intact_source_closure_roundtrip_writes_and_real_drift_fails() {
+        use crate::snapshot_artifacts::{
+            decode_snapshot_source_closure_artifact, encode_snapshot_source_closure_artifact,
+        };
+        let quantity = 8.661_384_974_842_192e-10_f64;
+        let impacts = validate_impacts(&[reviewed_impact(0, 0)]).unwrap();
+        let doc = json!({"LCIAMethodDataSet":{"characterisationFactors":{
+            "factor":[{"meanValue":quantity},{"meanValue": -quantity}]
+        }}});
+        let evidence = method_source_evidence(&impacts[0], doc);
+        let source = &evidence.source_datasets[0];
+        let digest = source.document_sha256.clone();
+        let sidecar = encode_snapshot_source_closure_artifact(&evidence.source_datasets).unwrap();
+        let restored = decode_snapshot_source_closure_artifact(sidecar.path()).unwrap();
+        assert_eq!(restored[0].document_sha256, digest);
+        let mut writer = fixture_writer_with_method_indices(&[0]);
+        writer
+            .write_source_closure_artifact(&restored)
+            .expect("immutable source must still match");
+        let artifact = writer.artifacts.last().unwrap();
+        assert_eq!(artifact.metadata.kind, "source_closure");
+        let stored: Value =
+            serde_json::from_reader(GzDecoder::new(File::open(&artifact.local_path).unwrap()))
+                .unwrap();
+        assert_eq!(stored["sha256"], digest);
+        assert_eq!(
+            canonical_value_json_bytes(&stored["document"]).unwrap(),
+            canonical_value_json_bytes(&source.document).unwrap()
+        );
+
+        for altered in [quantity.next_down(), quantity.next_up()] {
+            let mut changed = restored.clone();
+            changed[0].document["LCIAMethodDataSet"]["characterisationFactors"]["factor"][0]["meanValue"] =
+                json!(altered);
+            let sidecar = encode_snapshot_source_closure_artifact(&changed).unwrap();
+            let received = decode_snapshot_source_closure_artifact(sidecar.path()).unwrap();
+            assert_eq!(received[0].document_sha256, digest);
+            let count = writer.artifacts.len();
+            let error = writer.write_source_closure_artifact(&received).unwrap_err();
+            assert!(error.to_string().contains("document hash drift"));
+            assert_eq!(writer.artifacts.len(), count);
+        }
+    }
+
+    #[test]
     fn canonical_method_metadata_reaches_csv_xlsx_and_portal_without_value_conversion() {
         let mut writer = fixture_writer_with_method_indices(&[0]);
         let document = json!({"LCIAMethodDataSet": {"LCIAMethodInformation": {
