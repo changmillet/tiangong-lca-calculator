@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. 记录计算身份和数值解码规则。来源摘要、历史下载和授权边界保持不变。"
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Documented exact Process roots, rejection reasons and historical reuse boundaries."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -226,6 +226,10 @@ Every numerical entrypoint enforces this independently rather than relying on on
 - certified Scope Closure and data-product package snapshot builds pin exactly `100` rather than inheriting an offline default.
 
 Owner drafts remain authorized only by the versioned `public_plus_owner_draft` scope and only for the actor that owns the row; a state value is never accepted as evidence of scope authorization. That authorization applies identically to **explicit request roots**: an explicit `--root-process` naming a state-0 Process is admitted only when the resolved row is owned by the invocation's scoped actor and the same team/review guards hold, while a foreign draft, an ownerless draft, a published Result, and an unknown/absent state all fail closed with `request_root_not_numerically_eligible`. The two actor contexts are distinct and must not be conflated: the versioned `public_plus_owner_draft` path proves an **authenticated** actor through the queue contract, whereas the offline `snapshot-builder --include-user-id` path only proves an **operator-supplied** identity with no authentication; it is an operator tool, not a user-facing authorization boundary. The dedicated Review Admin quality diagnostic is the single intentional numeric exception (in-review `20` plus public `100`) and never dispatches through a generic job path. Administrative, export/import and lineage reads keep their own visibility rules and are unaffected.
+
+For an ordinary request-scoped build the exact requested Process revision remains the root even when a different eligible revision won the default candidate query. The loader retrieves missing roots by paired UUID and version with the original visibility constraints and rechecks eligibility after materialization. Supplying multiple revisions of the same requested UUID fails with `request_root_multiple_versions_unsupported`. A second revision of the same UUID required on the final numerical axis fails with `request_root_version_background_conflict`. A missing or no-longer-visible exact source cannot be replaced by a newer one.
+
+Only when supplements are needed does `requested_root_supplements` add their exact identities and canonical source digests to the snapshot build configuration and source fingerprint. Existing unsupplemented configuration bytes remain stable. This evidence grants no provider or actor permissions. The certificate-owned frozen selection remains independent.
 
 Every newly built numerical snapshot records a global versioned numerical-policy marker, `public-numerical-state-100-excluding-result-120:v1`. New compute execution and snapshot reuse require that exact marker: an artifact that declares it missing, stale or unknown fails closed, and a missing marker is never treated as implicitly current. This covers ordinary global/subset snapshots as well as closure-bound ones, because an earlier ordinary snapshot may have been selected under the retired `100..199` membership and could contain a published Result or other reserved states. The marker also participates in the source fingerprint that drives snapshot/cache identity, so an artifact built under a different policy can never match a new build or reuse lookup. Historical artifacts stay byte-identical and readable through administrative readers, which never consult the marker; readable history is simply not new-compute eligible.
 

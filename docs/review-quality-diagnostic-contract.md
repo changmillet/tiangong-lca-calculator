@@ -29,8 +29,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. Review status remains informational. Its numerical inputs use the shared binary64 policy."
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Verified review-only state admission remains separate from the ordinary scope."
 related:
   - AGENTS.md
   - .docpact/config.yaml

@@ -17,9 +17,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder/**
   - crates/solver-worker/tests/provider_impact_cli.rs
   - crates/solver-worker/tests/fixtures/provider_impact_v1/**
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Documented framed v2 request and report bytes, limits and shared v1 checks. Worker #426 reviewed empty provider demand. Clarified the warning and the distinction from an unresolved residual."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Documented the full-census profile limit and rejection of supplemental-root inputs."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -108,6 +108,8 @@ associations. Additional visible models contribute to the impacted-model invento
 Model body, UUID/version, native fallback from absent `model_version`, and the
 fixed request-root context feed the existing lineage index. Reported overlap is evidence for inspection. The default volume rule can
 resolve the exchange using all eligible candidates even when their inventories share a source. Models cannot be candidate overlays.
+
+The full-census baseline requires the latest eligible revision of each visible Process UUID. A nonempty `requested_root_supplements` identifies an ordinary build that admitted an older exact root separately. Reject such a baseline with `root_only_snapshot_reconstruction_unsupported`. Never silently replace its root or treat it as an implicit supplier. Existing v1 and framed v2 census inputs retain their original identity when this field is absent.
 
 ### Policy and overlays
 

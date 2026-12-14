@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. 更新数值解析身份，保留既有供应选择和分配策略。"
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. 区分明确请求的过程版本和默认供应者资格。"
 related:
   - docs/provider-linking.en.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -72,6 +72,10 @@ Flow 类型决定后续处理。产品流与废物流中，同一过程内共享
 Worker 按 `(Flow UUID, resolved version)` 为定量参考交换建立索引。已声明的 `@version` 按精确版本解析；省略时，按快照可见范围确定一次版本并冻结。同一 UUID 的多个实际使用版本可以共存。普通需求/供应平衡要求候选匹配该 Flow 身份、单位兼容，且参考系数 `c_i` 与 `c_r` 符号相反（`BalanceSignMode::OppositeSignOnly`，产生非负活动需求）。对受控避免负荷交换——仅限净数量为负的 `Product` `Input`（避免产品抵扣）以及净数量为负的 `Waste` `Output`（避免废物处理抵扣）——启用 `BalanceSignMode::AvoidedBurdenSameSign`，要求候选参考系数 `c_i` 与 `c_r` 同号并产生非正活动需求 `activity_requirement_i = (-c_r / c_i) * w_i <= 0`，使 `c_r + sum(c_i * activity_requirement_i) = 0`；正数量的非参考副产品 `Output` 仍严格保持 `OppositeSignOnly`，不会被错误抵扣。一个过程仅在非参考交换中列出该 Flow，不足以供应该交换。
 
 核对符号时，`Waste Input +1000` 与 `Waste Output -1000` 的原始系数均为 `−1000`，归一后均可平衡正的待平衡量。`Waste Output +1000` 归一后为 `+1`，可平衡负的待平衡量。同一过程自己的参考交换若符合条件也可参与，选中后写入对角项 `A[i,i]`。
+
+## 精确请求根与隐式供应者
+
+普通候选查询若选中较新版本，可以按相同权限单独补入明确请求的旧过程版本。仅为请求根补入的版本不会因此进入其他过程的默认供方集合，也不能改变地域优先级。原有明确选中的模型结果继续执行原规则。依赖收集和最终矩阵编译采用相同的资格检查。若最终数值轴需要同一过程 UUID 的两个版本，明确拒绝该范围，不能静默换版。选择较早的根过程也不意味着把全部背景供应固定在同一年。
 
 ## 选择供应者并确定份额
 

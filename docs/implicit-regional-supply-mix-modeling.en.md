@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
-lastReviewedNote: "Worker #282. Provider and mixing rules remain unchanged. Numeric JSON input uses the shared round-trip policy."
+lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
+lastReviewedNote: "Worker #302. Explicit root membership alone cannot assign a historical supplier a market share."
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

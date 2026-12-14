@@ -24,6 +24,8 @@ use clap::{CommandFactory, Parser};
 
 #[path = "snapshot_builder/provider_impact.rs"]
 mod provider_impact;
+#[path = "snapshot_builder/requested_versions.rs"]
+mod requested_versions;
 #[path = "snapshot_builder/source_reader.rs"]
 mod source_reader;
 use rayon::prelude::*;
@@ -367,6 +369,8 @@ struct Cli {
 
 #[derive(Debug, Clone)]
 struct ProcessRow {
+    // Authoritative candidate loading sets false only for an exact-root supplement.
+    implicit_provider_eligible: bool,
     id: Uuid,
     version: String,
     model_id: Option<Uuid>,
@@ -377,6 +381,13 @@ struct ProcessRow {
     review_id: Option<Uuid>,
     modified_at: Option<DateTime<Utc>>,
     json: Value,
+}
+
+fn implicit_provider_eligible(row: &ProcessRow, lineage: &ProviderLineageIndex) -> bool {
+    row.implicit_provider_eligible
+        || lineage
+            .selected_results
+            .contains(&VersionedProcessIdentity::new(row.id, row.version.clone()))
 }
 
 #[derive(Debug, Clone)]
@@ -2086,6 +2097,7 @@ async fn run_snapshot_builder(cli: Cli) -> anyhow::Result<()> {
         lcia_method_factor_source: method.source_evidence.clone(),
         selection_mode,
         request_roots: request_roots.clone(),
+        requested_root_supplements: Vec::new(),
         process_limit: i32::try_from(cli.process_limit)
             .map_err(|_| anyhow::anyhow!("process_limit overflow"))?,
         provider_rule: cli.provider_rule.clone(),
@@ -2113,7 +2125,7 @@ async fn run_snapshot_builder(cli: Cli) -> anyhow::Result<()> {
         method_id: method.method_id,
         method_version: method.method_version.clone(),
     };
-    let candidate_processes = fetch_processes(
+    let mut candidate_processes = fetch_processes(
         &pool,
         all_states,
         &state_codes,
@@ -2126,33 +2138,41 @@ async fn run_snapshot_builder(cli: Cli) -> anyhow::Result<()> {
         scope_closure_candidate_axis.as_ref(),
     )
     .await?;
-    ensure_request_roots_are_numerically_eligible(
-        &pool,
-        &request_roots,
-        RequestRootAuthorization {
-            // Same actor the candidate query authorizes: the versioned scope actor, or the explicit
-            // operator identity on the offline path.
-            scope_actor: versioned_scope
-                .as_ref()
-                .map_or(cli.include_user_id, |scope| Some(scope.actor_user_id)),
-            include_user_unassigned_only: versioned_scope
-                .as_ref()
-                .map_or(cli.include_user_unassigned_only, |scope| {
-                    scope.include_user_unassigned_only
-                }),
-            include_user_review_free_only: versioned_scope
-                .as_ref()
-                .map_or(cli.include_user_review_free_only, |scope| {
-                    scope.include_user_review_free_only
-                }),
-            // The diagnostic roots at in-review Processes only under its own exact purpose.
-            allow_review_diagnostic: review_exceptions_for_artifact_purpose(
-                cli.artifact_purpose.as_deref(),
-            )
-            .1,
-        },
-    )
-    .await?;
+    let root_authorization = RequestRootAuthorization {
+        // Same actor the candidate query authorizes: the versioned scope actor, or the explicit
+        // operator identity on the offline path.
+        scope_actor: versioned_scope
+            .as_ref()
+            .map_or(cli.include_user_id, |scope| Some(scope.actor_user_id)),
+        include_user_unassigned_only: versioned_scope
+            .as_ref()
+            .map_or(cli.include_user_unassigned_only, |scope| {
+                scope.include_user_unassigned_only
+            }),
+        include_user_review_free_only: versioned_scope
+            .as_ref()
+            .map_or(cli.include_user_review_free_only, |scope| {
+                scope.include_user_review_free_only
+            }),
+        // The diagnostic roots at in-review Processes only under its own exact purpose.
+        allow_review_diagnostic: review_exceptions_for_artifact_purpose(
+            cli.artifact_purpose.as_deref(),
+        )
+        .1,
+    };
+    ensure_request_roots_are_numerically_eligible(&pool, &request_roots, root_authorization)
+        .await?;
+    if scope_closure_snapshot.is_none() {
+        build_config.requested_root_supplements = requested_versions::load_supplements(
+            &pool,
+            &mut candidate_processes,
+            &request_roots,
+            &state_codes,
+            versioned_scope.as_ref(),
+            root_authorization,
+        )
+        .await?;
+    }
     let request_scope_flow_requests = collect_process_flow_reference_requests(&candidate_processes);
     let request_scope_flow_meta = fetch_flow_meta(
         &pool,
@@ -2201,6 +2221,9 @@ async fn run_snapshot_builder(cli: Cli) -> anyhow::Result<()> {
         Some(&request_scope_flow_meta),
         closure_provider_lineage_index,
     )?;
+    if scope_closure_snapshot.is_none() {
+        requested_versions::unique_axis(&resolved_scope.processes)?;
+    }
     let (provider_lineage, provider_lineage_fetch_sec) =
         if let Some(snapshot) = closure_provider_lineage {
             (
@@ -5976,6 +5999,18 @@ async fn compile_scope_graph_from_source(
     }
     let reference_ports =
         compiled_reference_ports_from_map(&reference_port_map, &source_flow_type_by_identity);
+    if processes.iter().any(|row| !row.implicit_provider_eligible) {
+        for ports in reference_port_map.values_mut() {
+            ports.retain(|port| {
+                implicit_provider_eligible(
+                    &processes
+                        [usize::try_from(port.process_idx).expect("validated reference index")],
+                    provider_lineage,
+                )
+            });
+        }
+        reference_port_map.retain(|_, ports| !ports.is_empty());
+    }
     let provider_outputs = legacy_provider_outputs_from_reference_port_map(&reference_port_map);
 
     let mut biosphere_edges = Vec::<CompiledBiosphereEdge>::new();
@@ -8063,6 +8098,31 @@ fn resolve_process_selection_with_options(
     for ports in reference_port_map.values_mut() {
         sort_reference_port_candidates(ports, &process_meta);
     }
+    let filtered_reference_ports = processes
+        .iter()
+        .any(|row| !row.implicit_provider_eligible)
+        .then(|| {
+            reference_port_map
+                .iter()
+                .filter_map(|(key, ports)| {
+                    let ports = ports
+                        .iter()
+                        .filter(|port| {
+                            implicit_provider_eligible(
+                                &processes[usize::try_from(port.process_idx)
+                                    .expect("validated reference index")],
+                                provider_lineage,
+                            )
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    (!ports.is_empty()).then(|| (key.clone(), ports))
+                })
+                .collect::<ReferencePortMap>()
+        });
+    let implicit_reference_ports = filtered_reference_ports
+        .as_ref()
+        .unwrap_or(&reference_port_map);
     let normalized_roots = normalize_request_roots(request_roots);
     let mut selected = HashSet::<i32>::new();
     let mut queue = Vec::<i32>::new();
@@ -8116,7 +8176,7 @@ fn resolve_process_selection_with_options(
                 ExplicitProviderResolution::Failed(_) => Vec::new(),
                 ExplicitProviderResolution::NotApplicable => {
                     let providers = eligible_balancing_process_indices(
-                        reference_ports,
+                        implicit_reference_ports.get(&flow_identity),
                         residual_coefficient,
                         sign_mode,
                     );
@@ -8772,6 +8832,7 @@ async fn fetch_processes(
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let process = ProcessRow {
+            implicit_provider_eligible: true,
             id: row.try_get::<Uuid, _>("id")?,
             version: row.try_get::<String, _>("version")?.trim().to_owned(),
             model_id: row.try_get::<Option<Uuid>, _>("model_id")?,
@@ -12368,6 +12429,7 @@ mod tests {
             lcia_method_factor_source: None,
             selection_mode: SnapshotSelectionMode::FilteredLibrary,
             request_roots: Vec::new(),
+            requested_root_supplements: Vec::new(),
             process_limit: 0,
             provider_rule: "split_by_process_volume".to_owned(),
             provider_candidate_eligibility_mode: "opposite_sign_reference_port".to_owned(),
@@ -13395,6 +13457,7 @@ mod tests {
     fn snapshot_builder_review_submit_dependency_fingerprint_ignores_amount_changes() {
         let flow_id = fixed_flow_id("shared-flow");
         let mut left = ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -13419,6 +13482,7 @@ mod tests {
     #[test]
     fn snapshot_builder_review_submit_dependency_fingerprint_changes_for_dependency_flow() {
         let mut left = ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -13520,6 +13584,7 @@ mod tests {
             release_evidence: None,
         };
         let target = ProcessRow {
+            implicit_provider_eligible: true,
             id: target_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -14163,6 +14228,7 @@ mod tests {
 
     fn numerical_process_row(id: u128, state_code: i32) -> ProcessRow {
         ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::from_u128(id),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -14783,6 +14849,282 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn supplemental_exact_root_does_not_supply_other_consumers() {
+        let flow = Uuid::from_u128(0x30201);
+        let other_flow = Uuid::from_u128(0x30202);
+        let output = Uuid::from_u128(0x30203);
+        let process = Uuid::from_u128(0x30204);
+        let consumer = Uuid::from_u128(0x30205);
+        let supplier = Uuid::from_u128(0x30206);
+        let mut old = test_process_row(
+            process,
+            "old-root",
+            "0",
+            &[test_exchange_json("0", "Output", flow, "01.00.000", 1.0)],
+        );
+        old.implicit_provider_eligible = false;
+        let mut latest = old.clone();
+        latest.version = "01.00.001".to_owned();
+        latest.implicit_provider_eligible = true;
+        latest.json["processDataSet"]["exchanges"]["exchange"][0]["referenceToFlowDataSet"]["@refObjectId"] =
+            json!(other_flow);
+        let mut foreground = test_process_row(
+            consumer,
+            "consumer",
+            "0",
+            &[
+                test_exchange_json("0", "Output", output, "01.00.000", 1.0),
+                test_exchange_json("1", "Input", flow, "01.00.000", 1.0),
+            ],
+        );
+        foreground.json["processDataSet"]["exchanges"]["exchange"][1]["common:other"] = json!({
+            "tiangong:defaultProvider":{"@type":"process data set","@refObjectId":process,"@version":"01.00.000",
+                "@uri":format!("../processes/{process}_01.00.000.xml")}
+        });
+        let background = test_process_row(
+            supplier,
+            "default-supplier",
+            "0",
+            &[test_exchange_json("0", "Output", flow, "01.00.000", 1.0)],
+        );
+        let roots = [
+            RequestRootProcess::new(process, "01.00.000"),
+            RequestRootProcess::new(consumer, "01.00.000"),
+        ];
+        let explicitly_bound = super::resolve_process_selection_with_options(
+            vec![
+                old.clone(),
+                latest.clone(),
+                foreground.clone(),
+                background.clone(),
+            ],
+            false,
+            &[100],
+            None,
+            &roots,
+            ProviderRule::SplitByProcessVolume,
+            0,
+            None,
+            None,
+            &super::ProviderLineageIndex::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(explicitly_bound.processes.len(), 2);
+        assert!(!explicitly_bound.processes.iter().any(|r| r.id == supplier));
+        let selection = resolve_process_selection(
+            vec![old, latest, foreground, background],
+            false,
+            &[100],
+            None,
+            &roots,
+            ProviderRule::SplitByProcessVolume,
+            0,
+            None,
+        )
+        .unwrap();
+        assert_eq!(selection.processes.len(), 3);
+        let sources = super::provider_impact::FrozenSources::from_flows_and_methods(
+            [flow, other_flow, output]
+                .map(|f| test_flow_row(f, "01.00.000", "Product flow"))
+                .into(),
+            &[],
+        );
+        let compiled = super::compile_scope_graph_from_source(
+            super::SnapshotSourceReader::Frozen(&sources),
+            selection.processes,
+            None,
+            None,
+            ProviderRule::SplitByProcessVolume,
+            NormalizationMode::Strict,
+            AllocationMode::Strict,
+            &[],
+            &super::ProviderLineageIndex::default(),
+            super::ArtifactPurpose::CalculationBundle,
+        )
+        .await
+        .unwrap();
+        let decision = compiled
+            .graph
+            .provider_decisions
+            .iter()
+            .find(|r| {
+                compiled.graph.processes[usize::try_from(r.consumer_idx).unwrap()].process_id
+                    == consumer
+            })
+            .unwrap();
+        assert_eq!(decision.matched_provider_count, 1);
+        let allocated = &decision.allocations[0];
+        assert_eq!(
+            compiled.graph.processes[usize::try_from(allocated.provider_idx).unwrap()].process_id,
+            supplier
+        );
+        assert_eq!(allocated.weight.to_bits(), 1.0_f64.to_bits());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires WORKER302_TEST_URL and explicitly confirmed empty local worker302_isolated database"]
+    async fn requested_versions_postgres_builder_path() -> anyhow::Result<()> {
+        use super::requested_versions::{self as rv, database_tests};
+        use super::sqlx;
+        use anyhow::{Context, ensure};
+        if database_tests::delegate_clean_child()? {
+            return Ok(());
+        }
+        let pool = database_tests::fixture_pool().await?;
+        // One pool connection keeps every actual helper on this rollback-only fixture transaction.
+        sqlx::raw_query(
+            "BEGIN; CREATE TABLE public.processes (id uuid, version character(10),
+            model_id uuid, model_version character(10), user_id uuid, state_code integer,
+            team_id uuid, review_id uuid, modified_at timestamptz, json jsonb,
+            PRIMARY KEY(id,version))",
+        )
+        .execute(&pool)
+        .await?;
+        let result=async {
+            let actor=Uuid::from_u128(0x30210);
+            let process=Uuid::from_u128(0x30211);
+            let consumer=Uuid::from_u128(0x30212);
+            let supplier=Uuid::from_u128(0x30213);
+            let flow=Uuid::from_u128(0x30214);
+            let other=Uuid::from_u128(0x30215);
+            let output=Uuid::from_u128(0x30216);
+            let mut old=test_process_row(process,"historical-root","0",&[
+                test_exchange_json("0","Output",flow,"01.00.000",1.0)]);
+            old.version="01.00.001".to_owned();
+            let mut latest=old.clone();
+            latest.version="01.00.002".to_owned();
+            latest.state_code=0;
+            latest.user_id=Some(actor);
+            latest.json["processDataSet"]["exchanges"]["exchange"][0]["referenceToFlowDataSet"]["@refObjectId"]=json!(other);
+            let foreground=test_process_row(consumer,"consumer","0",&[
+                test_exchange_json("0","Output",output,"01.00.000",1.0),
+                test_exchange_json("1","Input",flow,"01.00.000",1.0)]);
+            let background=test_process_row(supplier,"supplier","0",&[
+                test_exchange_json("0","Output",flow,"01.00.000",1.0)]);
+            for row in [&old,&latest,&foreground,&background] {
+                sqlx::query("INSERT INTO public.processes(id,version,user_id,state_code,json) VALUES($1,$2,$3,$4,$5)")
+                    .bind(row.id).bind(&row.version).bind(row.user_id).bind(row.state_code).bind(&row.json)
+                    .execute(&pool).await?;
+            }
+            let roots=[RequestRootProcess::new(process,"01.00.001"),RequestRootProcess::new(consumer,"01.00.000")];
+            let authorization=RequestRootAuthorization {scope_actor:Some(actor),include_user_unassigned_only:true,
+                include_user_review_free_only:true,allow_review_diagnostic:false};
+            let original=super::fetch_processes(&pool,false,&[100],Some(actor),None,None,None,None).await?;
+            ensure!(!original.iter().any(|r|r.id==process && r.version==old.version),"original candidate query must reproduce exact-root loss");
+            super::ensure_request_roots_are_numerically_eligible(&pool,&roots,authorization).await?;
+            let mut admitted=original.clone();
+            let evidence=rv::load_supplements(&pool,&mut admitted,&roots,&[100],None,authorization).await?;
+            ensure!(evidence.len()==1 && evidence[0].source_json_sha256==super::stable_json_sha256(&old.json)?,"exact root provenance mismatch");
+            let selection=resolve_process_selection(admitted,false,&[100],Some(actor),&roots,
+                ProviderRule::SplitByProcessVolume,0,None)?;
+            rv::unique_axis(&selection.processes)?;
+            ensure!(selection.processes.iter().any(|r|r.id==process && r.version==old.version && r.json==old.json),"old root identity/source was not retained");
+            let sources=super::provider_impact::FrozenSources::from_flows_and_methods(
+                [flow,other,output].map(|f|test_flow_row(f,"01.00.000","Product flow")).into(),&[]);
+            let compiled=super::compile_scope_graph_from_source(super::SnapshotSourceReader::Frozen(&sources),
+                selection.processes,Some(actor),None,ProviderRule::SplitByProcessVolume,NormalizationMode::Strict,
+                AllocationMode::Strict,&[],&super::ProviderLineageIndex::default(),super::ArtifactPurpose::CalculationBundle).await?;
+            let decision=compiled.graph.provider_decisions.iter().find(|r|compiled.graph.processes[usize::try_from(r.consumer_idx).expect("validated index")].process_id==consumer).context("consumer decision missing")?;
+            ensure!(decision.allocations.len()==1 && compiled.graph.processes[usize::try_from(decision.allocations[0].provider_idx)?].process_id==supplier,
+                "supplemental root contaminated implicit provider allocation");
+            // The exact precheck above cannot grant later payload access after status/owner changes.
+            sqlx::query("UPDATE public.processes SET state_code=120 WHERE id=$1 AND btrim(version::text)=$2")
+                .bind(process).bind(&old.version).execute(&pool).await?;
+            let mut changed=original.clone();
+            ensure!(rv::load_supplements(&pool,&mut changed,&roots,&[0,20,100,120,130],None,authorization).await.is_err(),"downgraded source payload was admitted");
+            ensure!(!changed.iter().any(|r|r.id==process && r.version==old.version),"failed supplement mutated candidates");
+            sqlx::query("UPDATE public.processes SET state_code=100 WHERE id=$1 AND btrim(version::text)=$2")
+                .bind(process).bind(&old.version).execute(&pool).await?;
+            // Requiring the newer background as well cannot silently publish an ambiguous UUID axis.
+            let mut altered=foreground.json.clone();
+            altered["processDataSet"]["exchanges"]["exchange"][1]["referenceToFlowDataSet"]["@refObjectId"]=json!(other);
+            sqlx::query("UPDATE public.processes SET json=$2 WHERE id=$1").bind(consumer).bind(altered).execute(&pool).await?;
+            let mut candidates=super::fetch_processes(&pool,false,&[100],Some(actor),None,None,None,None).await?;
+            rv::load_supplements(&pool,&mut candidates,&roots,&[100],None,authorization).await?;
+            let conflicting=resolve_process_selection(candidates,false,&[100],Some(actor),&roots,ProviderRule::SplitByProcessVolume,0,None)?;
+            ensure!(rv::unique_axis(&conflicting.processes).is_err(),"alternative UUID revisions were silently published");
+            Ok::<(),anyhow::Error>(())
+        }.await;
+        let rollback = sqlx::query("ROLLBACK").execute(&pool).await;
+        let absent =
+            sqlx::query_scalar::<bool>("SELECT pg_catalog.to_regclass('public.processes') IS NULL")
+                .fetch_one(&pool)
+                .await;
+        pool.close().await;
+        rollback?;
+        ensure!(absent?, "fixture rollback leaked its table");
+        result
+    }
+
+    #[test]
+    fn root_only_provider_admission_requires_the_existing_exact_model_binding() {
+        let process = Uuid::from_u128(0x30230);
+        let mut row = test_process_row(process, "root-only", "0", &[]);
+        row.implicit_provider_eligible = false;
+        assert!(!super::implicit_provider_eligible(
+            &row,
+            &super::ProviderLineageIndex::default()
+        ));
+        let models = [super::LifecycleModelLineageRow {
+            identity: super::VersionedModelIdentity::new(Uuid::from_u128(0x30231), "01.00.000"),
+            modified_at: None,
+            json: lineage_model_json(process, &[]),
+        }];
+        let roots = [RequestRootProcess::new(process, "01.00.000")];
+        let lineage =
+            super::build_provider_lineage_index(std::slice::from_ref(&row), &models, &roots);
+        assert!(super::implicit_provider_eligible(&row, &lineage));
+        row.version = "01.00.001".to_owned();
+        assert!(!super::implicit_provider_eligible(&row, &lineage));
+    }
+
+    #[test]
+    fn legacy_snapshot_config_bytes_before_requested_root_evidence() {
+        let config = test_snapshot_build_config("tidas-reference-allocation-v5");
+        // The legacy digest was recorded before Worker #433. Pin that exact
+        // calculation identity here so future policy changes stay independent
+        // of the serialization contract for requests without supplements.
+        let mut prior = config.clone();
+        let previous = "a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567";
+        prior.calculation_fingerprint = Some(previous.to_owned());
+        let bytes = serde_json::to_vec(&prior).unwrap();
+        let expected_current = String::from_utf8(bytes.clone())
+            .unwrap()
+            .replace(previous, solver_worker::calculation_contract::fingerprint());
+        assert_eq!(serde_json::to_string(&config).unwrap(), expected_current);
+        assert_eq!(
+            super::sha256_bytes(&bytes),
+            "771b43ec62d123a752f0208437f9a481a8f1feeecf5137223f8d7949d2eaf4d1"
+        );
+        let decoded: SnapshotBuildConfig = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+        assert_eq!(
+            decoded.requested_root_supplements,
+            [] as [solver_worker::snapshot_artifacts::RequestedRootSupplement; 0]
+        );
+        let mut changed = config;
+        changed.requested_root_supplements =
+            vec![solver_worker::snapshot_artifacts::RequestedRootSupplement {
+                process_id: Uuid::from_u128(0x30207),
+                process_version: "01.00.000".to_owned(),
+                source_json_sha256: "a".repeat(64),
+            }];
+        let first =
+            compute_review_submit_overlay_source_hash("unchanged-background", &changed).unwrap();
+        changed.requested_root_supplements[0].source_json_sha256 = "b".repeat(64);
+        assert_ne!(
+            first,
+            compute_review_submit_overlay_source_hash("unchanged-background", &changed).unwrap()
+        );
+        assert!(
+            !serde_json::to_string(&changed)
+                .unwrap()
+                .contains("processDataSet")
+        );
+    }
+
     #[test]
     fn eligible_transitive_frozen_universe_allows_multi_hop_cycle_discovery() {
         let root_id = Uuid::new_v4();
@@ -14804,6 +15146,7 @@ mod tests {
         );
 
         let row = |id, exchanges| ProcessRow {
+            implicit_provider_eligible: true,
             id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -14915,6 +15258,7 @@ mod tests {
         let selected = resolve_process_selection(
             vec![
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: public_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -14930,6 +15274,7 @@ mod tests {
                     ]),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: private_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -15014,6 +15359,7 @@ mod tests {
             }
         });
         let root_row = ProcessRow {
+            implicit_provider_eligible: true,
             id: root_process_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -15026,6 +15372,7 @@ mod tests {
             json: root_json,
         };
         let provider_row = ProcessRow {
+            implicit_provider_eligible: true,
             id: provider_process_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -15081,6 +15428,7 @@ mod tests {
         let rows = || {
             vec![
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: root_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -15093,6 +15441,7 @@ mod tests {
                     json: process_json(&[("Output", root_flow_id), ("Input", shared_flow_id)]),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: balancing_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -15190,6 +15539,7 @@ mod tests {
             }
         });
         let row = |id, json| ProcessRow {
+            implicit_provider_eligible: true,
             id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -16399,6 +16749,7 @@ mod tests {
         let selected = resolve_process_selection(
             vec![
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: root_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16415,6 +16766,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: local_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16431,6 +16783,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: global_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16476,6 +16829,7 @@ mod tests {
         let model_id = Uuid::from_u128(20_004);
         let demanded_flow_id = fixed_flow_id("lineage-flow");
         let row = |id, exchanges| ProcessRow {
+            implicit_provider_eligible: true,
             id,
             version: "01.00.000".to_owned(),
             model_id: Some(model_id),
@@ -16538,6 +16892,7 @@ mod tests {
         let model_id = Uuid::from_u128(21_004);
         let demanded_flow_id = fixed_flow_id("unbound-flow");
         let row = |id, exchanges| ProcessRow {
+            implicit_provider_eligible: true,
             id,
             version: "01.00.000".to_owned(),
             model_id: Some(model_id),
@@ -16599,6 +16954,7 @@ mod tests {
         let selected = resolve_process_selection(
             vec![
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: root_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16618,6 +16974,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: local_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16634,6 +16991,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: global_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16683,6 +17041,7 @@ mod tests {
         let other_flow = fixed_flow_id("unit-other-output");
 
         let consumer_row = || ProcessRow {
+            implicit_provider_eligible: true,
             id: consumer_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -16695,6 +17054,7 @@ mod tests {
             json: process_json(&[("Output", other_flow), ("Input", product_flow)]),
         };
         let unit_row = || ProcessRow {
+            implicit_provider_eligible: true,
             id: unit_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -16707,6 +17067,7 @@ mod tests {
             json: process_json(&[("Output", product_flow)]),
         };
         let result_row = |state_code: i32| ProcessRow {
+            implicit_provider_eligible: true,
             id: result_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -16818,6 +17179,7 @@ mod tests {
         let selected = resolve_process_selection(
             vec![
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: root_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16834,6 +17196,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: local_non_reference_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16853,6 +17216,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: global_reference_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16903,6 +17267,7 @@ mod tests {
         let selected = resolve_process_selection(
             vec![
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: root_process_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16919,6 +17284,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: missing_reference_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -16934,6 +17300,7 @@ mod tests {
                     ),
                 },
                 ProcessRow {
+                    implicit_provider_eligible: true,
                     id: global_reference_provider_id,
                     version: "01.00.000".to_owned(),
                     model_id: None,
@@ -17687,6 +18054,7 @@ mod tests {
         let actor = Uuid::new_v4();
         let foreign = Uuid::new_v4();
         let base = ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -18207,6 +18575,7 @@ mod tests {
         dataset["processDataSet"]["exchanges"]["exchange"][0]["meanAmount"] = json!(1e-15);
         dataset["processDataSet"]["exchanges"]["exchange"][1]["meanAmount"] = json!(f64::MAX);
         let row = ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -18248,6 +18617,7 @@ mod tests {
         assert_eq!(cases.len(), 4);
         for case in cases {
             let row = ProcessRow {
+                implicit_provider_eligible: true,
                 id: Uuid::parse_str(case["id"].as_str().unwrap()).unwrap(),
                 version: case["version"].as_str().unwrap().to_owned(),
                 model_id: None,
@@ -18325,6 +18695,7 @@ mod tests {
             rows[4]["allocations"] = vector(80.0);
         }
         ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -18624,6 +18995,7 @@ mod tests {
             }
         ]);
         let row = |json| ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -18689,6 +19061,7 @@ mod tests {
         let reference_flow = Uuid::new_v4();
         let input_flow = Uuid::new_v4();
         let process = ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -18753,6 +19126,7 @@ mod tests {
         let coproduct_flow = Uuid::new_v4();
         let input_flow = Uuid::new_v4();
         let process = ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -19976,6 +20350,7 @@ mod tests {
         let provider_c = Uuid::new_v4();
 
         let process = ProcessRow {
+            implicit_provider_eligible: true,
             id: Uuid::new_v4(),
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -20130,6 +20505,7 @@ mod tests {
 
         let make_provider_row =
             |id: Uuid, version: &str, location: &str, volume: &str| ProcessRow {
+                implicit_provider_eligible: true,
                 id,
                 version: version.to_owned(),
                 model_id: None,
@@ -20171,6 +20547,7 @@ mod tests {
             };
 
         let consumer_row = ProcessRow {
+            implicit_provider_eligible: true,
             id: consumer_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -20356,6 +20733,7 @@ mod tests {
                         ref_dir: &str,
                         ref_flow: Uuid,
                         ref_flow_version: &str| ProcessRow {
+            implicit_provider_eligible: true,
             id,
             version: version.to_owned(),
             model_id: None,
@@ -20388,6 +20766,7 @@ mod tests {
         };
 
         let make_consumer = |common_other: serde_json::Value| ProcessRow {
+            implicit_provider_eligible: true,
             id: consumer_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -20685,6 +21064,7 @@ mod tests {
         let pinned_provider_id = Uuid::new_v4();
 
         let make_provider = |id: Uuid, volume: &str| ProcessRow {
+            implicit_provider_eligible: true,
             id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -20725,6 +21105,7 @@ mod tests {
         };
 
         let consumer = ProcessRow {
+            implicit_provider_eligible: true,
             id: consumer_id,
             version: "01.00.000".to_owned(),
             model_id: None,
@@ -20926,6 +21307,7 @@ mod tests {
         exchanges: &[serde_json::Value],
     ) -> ProcessRow {
         ProcessRow {
+            implicit_provider_eligible: true,
             id,
             version: "01.00.000".to_owned(),
             model_id: None,
