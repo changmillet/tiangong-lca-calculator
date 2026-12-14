@@ -44,9 +44,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
-lastReviewedNote: "Worker #422 reviewed result retention. Ownership, release and calculation identity boundaries remain unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. Reviewed the explicit annual-volume marker fix. Worker ownership, separate activation, snapshot history and delivery gates remain unchanged."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md

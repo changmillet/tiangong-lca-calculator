@@ -36,9 +36,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
-lastReviewedNote: "Worker #422 reviewed the result cleaner and its storage boundary."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. Provider-volume input parsing stays with the snapshot builder. The opaque calculation identity changes without a new API."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml

@@ -6165,6 +6165,7 @@ mod tests {
 
         // Old numerical policies stay decodable but cannot serve a new solve.
         for previous_fingerprint in [
+            "00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f",
             "63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586",
             "40002f1de748504cd46c93cae91cc1b204907fadf1ac720f3528d240740e2e39",
             "6eeab56848fd76adc35c821825c3a0706cd5a854841f511ff50d6029ff12de36",

@@ -10999,7 +10999,19 @@ fn parse_string_multi_lang_number_prefix(value: &Value) -> Option<f64> {
 }
 
 fn parse_positive_number_prefix(text: &str) -> Option<f64> {
-    let token = text.split_whitespace().next()?;
+    let mut words = text.split_whitespace();
+    let token = words.next()?;
+    // These complete legacy strings explicitly report a missing value. A real
+    // 9999 measurement must retain the ordinary positive-number behavior.
+    if token == "9999"
+        && matches!(
+            words.next(),
+            Some("missing-data-sentinel/year" | "缺失数据占位值/年")
+        )
+        && words.next().is_none()
+    {
+        return None;
+    }
     let value = token.replace(',', "").parse::<f64>().ok()?;
     (value.is_finite() && value > 0.0).then_some(value)
 }
@@ -14031,6 +14043,7 @@ mod tests {
         // retired calculation_fingerprint must not be reused even when decodable.
         for stale_fingerprint in [
             None,
+            Some("00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f".to_owned()),
             Some("63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586".to_owned()),
             Some("6eeab56848fd76adc35c821825c3a0706cd5a854841f511ff50d6029ff12de36".to_owned()),
         ] {
@@ -15949,6 +15962,28 @@ mod tests {
     }
 
     #[test]
+    fn annual_volume_distinguishes_unknown_markers_from_observed_production() {
+        for text in [
+            "9999 missing-data-sentinel/year",
+            "9999 缺失数据占位值/年",
+            "  9999  missing-data-sentinel/year  ",
+        ] {
+            assert_eq!(
+                super::parse_string_multi_lang_number_prefix(&json!(text)),
+                None
+            );
+            let multi = json!([{"#text": text}, {"#text": "25 kg/year"}]);
+            assert_eq!(
+                super::parse_string_multi_lang_number_prefix(&multi),
+                Some(25.0)
+            );
+        }
+        for text in ["9999", "9999 kg/year", "9,999 items/year"] {
+            assert_eq!(super::parse_positive_number_prefix(text), Some(9999.0));
+        }
+    }
+
+    #[test]
     fn split_by_process_volume_uses_volume_within_local_tier() {
         let mut process_meta = vec![
             test_process_meta(0, Some("CN-BJ"), None),
@@ -16013,10 +16048,26 @@ mod tests {
 
     #[test]
     fn split_by_process_volume_falls_back_to_one_for_missing_volume() {
+        assert_missing_volume_split(None);
+    }
+
+    #[test]
+    fn annual_volume_markers_follow_the_missing_provider_path() {
+        let mut process =
+            process_json_with_metadata(&[("Output", Uuid::new_v4())], Some("CN-BJ"), None);
+        process["processDataSet"]["modellingAndValidation"]["dataSourcesTreatmentAndRepresentativeness"]
+            ["annualSupplyOrProductionVolume"] = json!([
+            {"@xml:lang": "en", "#text": "9999 missing-data-sentinel/year"},
+            {"@xml:lang": "zh", "#text": "9999 缺失数据占位值/年"}
+        ]);
+        assert_missing_volume_split(parse_process_annual_supply_or_production_volume(&process));
+    }
+
+    fn assert_missing_volume_split(volume: Option<f64>) {
         let process_meta = vec![
             test_process_meta(0, Some("CN-BJ"), None),
             test_process_meta(1, Some("CN-BJ"), Some(9.0)),
-            test_process_meta(2, Some("CN-BJ"), None),
+            test_process_meta(2, Some("CN-BJ"), volume),
         ];
         let exchange = ParsedExchange {
             process_idx: 0,
