@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Retaining small post-routing coefficients does not change geography, weights or reference flow matching."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. Distinguish explicitly missing volume from real production and retain fallback-to-one within the existing tier."
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md
@@ -68,6 +68,8 @@ With no eligible reference exchange, the residual remains open and the snapshot 
 **Select the geographic tier first.** A modeler can give an exchange its own supply region through `exchange.location`. Worker uses that location when available and otherwise uses the location of the Process containing the exchange. If neither is usable, the supply region is unspecified. Worker selects the first tier with eligible providers in this order: same subnational area, same country, same region, global, other. Larger volumes in other tiers cannot affect the shares for this exchange. Geographic preference is an assumption about supply. Evidence of actual procurement must come from the study.
 
 **Calculate shares within that tier.** For candidate `i`, a finite positive value read from its annual supply or production volume (`annualSupplyOrProductionVolume`) supplies the raw weight `v_i`. The share is `w_i = v_i / Σv`. Missing, unreadable, nonpositive or nonfinite values receive a weight of `1`, and diagnostics count each fallback. The fallback keeps a candidate in the mix. Its actual production volume remains unknown. If every volume is missing, shares are equal. If some are missing, the fallback weights are normalized together with the observed values.
+
+The [explicit missing-volume markers](provider-linking.en.md) count as missing. For two providers in the selected tier with one observed volume of 9 and one marked unknown, the weights are 9 and 1. The resulting shares are 90% and 10%.
 
 Interpreting these shares as supply proportions requires comparable units, periods and reporting boundaries. Worker reads the numeric value from the text without converting annual-volume unit suffixes. The unit compatibility check on reference exchanges does not validate the basis of annual-volume figures. A source Process and an aggregate result may both qualify even when they cite production from the same line. Using their shares as market estimates requires checking for overlapping production figures.
 

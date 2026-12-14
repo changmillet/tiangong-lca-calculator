@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. 复核供应份额计算后的微量系数保留。供应地域、权重和参考流匹配规则不变。"
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. 明确缺失年供应量的标志文本和真实数量的区别，保留现行地域顺序及缺失时的权重。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md
@@ -69,6 +69,8 @@ Worker 逐笔处理技术系统中的产品流和废物流。一个候选过程�
 **先选地域层级。** 建模者可以用 `exchange.location` 为一笔交换指定供应区域。该地点可用时优先采用，缺失或不可用时才用该交换所属过程的所在地；两者均不可用时，供应区域记为未指定。Worker 按同一地方行政区、同一国家、同一区域、全球、其他的顺序，选择第一个有合格候选的层级。选定后，其他层级的年产量再大也不会改变这笔交换的供应份额。这里的地域优先表达的是对供应来源的假设，具体采购地仍需研究证据支持。
 
 **再计算层内份额。** 对选中层级中的候选 `i`，Worker 从其年供应量或年产量字段（`annualSupplyOrProductionVolume`）读取有效的有限正数作为原始权重 `v_i`，并取 `w_i = v_i / Σv`。缺失、无法解析、非正或非有限值使用权重 `1`，诊断记录使用次数。回退值让候选仍能参与分配，其实际年产量仍然未知。全部缺失时各候选均分；部分缺失时，默认权重与已读到的数值一起归一化。
+
+[明确标为缺失的年产量](provider-linking.md)按缺失处理。例如选中层内有两个供应者，其中一个的有效产量为 9，另一个标为缺失，权重分别为 9 和 1，对应份额为 90% 和 10%。
 
 将这些份额解释为供应比例，前提是产量使用可比单位、期间和统计口径。Worker 读取文本中的数值，不根据单位后缀换算年产量。参考交换的单位兼容检查也不验证年产量口径。若原始过程与汇总结果引用同一生产线的产量，二者可共同参与链接；用它们估算市场供应份额时，还须核实所代表的产量是否重叠。
 

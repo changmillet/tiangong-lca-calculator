@@ -31,9 +31,9 @@ checkPaths:
   - scripts/scope_closure_qualification.py
   - scripts/run_scope_closure_external_qualification.sh
   - scripts/run_scope_closure_provider_qualification.sh
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Recorded the v3 source fingerprint and documented separate activation and historical readability."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. Bound the annual-volume policy into the numerical descriptor and recorded the source fingerprint for static cache 1.2.5."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -309,7 +309,9 @@ Live integration proof, when available, must use isolated non-production databas
 
 ## Calculation implementation identity
 
-`calculation_contract.rs` owns an immutable descriptor of numerical eligibility (`public-numerical-state-100-excluding-result-120:v1`, unchanged), default provider linking (`volume-lineage-evidence-v2`), directional biosphere/LCIA axis (`biosphere_axis_policy = flow-version-direction-v1`), allocation and solver semantics (`solver_semantics = sparse-signed-flow-balance.v3`), source-fingerprint schema, LCIA selection and the exact prepared-default bytes. For the pinned `lcia_static_cache 1.2.5`, the source build emits the opaque SHA-256 `calculation_fingerprint` of `00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f`.
+`calculation_contract.rs` owns an immutable descriptor of numerical eligibility (`public-numerical-state-100-excluding-result-120:v1`, unchanged), default provider linking (`volume-lineage-evidence-v2`), annual volume parsing (`annual_volume_policy = explicit-missing-volume.v1`), directional biosphere/LCIA axis (`biosphere_axis_policy = flow-version-direction-v1`), allocation and solver semantics (`solver_semantics = sparse-signed-flow-balance.v3`), source-fingerprint schema, LCIA selection and the exact prepared-default bytes. For the pinned `lcia_static_cache 1.2.5`, the source build emits the opaque SHA-256 `calculation_fingerprint` of `a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567`.
+
+The earlier identity `00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f` treated explicit missing annual-volume markers as measurements. The new identity follows the [provider missing-volume rules](provider-linking.en.md). Retain earlier archived artifacts and rebuild affected inputs before new computation.
 
 Version 3 retains finite nonzero sparse coefficients during snapshot assembly and ordinary matrix preparation. The previous fingerprint `63db28fd10e93afd7902b2bce795f85c63137c7143640d272d3fa6b7a05d9586` describes the previous arithmetic even with the same static factors. A new solve requires a matching snapshot. Historical downloads remain available. Building or merging this change does not activate a new identity. Semantic changes belong in the Worker descriptor. Edge compares an opaque digest and Database needs no scanner-revision migration.
 

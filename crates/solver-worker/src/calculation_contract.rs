@@ -2,6 +2,7 @@
 use std::sync::OnceLock;
 
 pub const DEFAULT_PROVIDER_LINEAGE_POLICY: &str = "volume-lineage-evidence-v2";
+pub const ANNUAL_VOLUME_POLICY: &str = "explicit-missing-volume.v1";
 pub const BIOSPHERE_AXIS_POLICY: &str = "flow-version-direction-v1";
 pub const SOLVER_SEMANTICS_VERSION: &str = "sparse-signed-flow-balance.v3";
 
@@ -31,6 +32,7 @@ pub fn descriptor() -> String {
         "lcia_selection": crate::lcia_nonregional::POLICY,
         "lcia_defaults_sha256": crate::calculation_evidence::sha256_bytes(crate::lcia_nonregional::DEFAULTS),
         "default_provider_lineage_policy": DEFAULT_PROVIDER_LINEAGE_POLICY,
+        "annual_volume_policy": ANNUAL_VOLUME_POLICY,
         "biosphere_axis_policy": BIOSPHERE_AXIS_POLICY,
         "solver_semantics": SOLVER_SEMANTICS_VERSION
     }).to_string()
@@ -113,6 +115,13 @@ mod tests {
         assert_eq!(
             value["default_provider_lineage_policy"],
             super::DEFAULT_PROVIDER_LINEAGE_POLICY
+        );
+        assert_eq!(value["annual_volume_policy"], super::ANNUAL_VOLUME_POLICY);
+        assert!(
+            super::ensure_current(Some(
+                "00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f"
+            ))
+            .is_err()
         );
         assert_eq!(value["biosphere_axis_policy"], super::BIOSPHERE_AXIS_POLICY);
         assert_eq!(value["solver_semantics"], super::SOLVER_SEMANTICS_VERSION);

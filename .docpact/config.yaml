@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: "2026-12-14"
-lastReviewedCommit: "c66cd84804622ed371d1fd86f371f50d8f57d41a"
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. The existing provider-impact and runtime rules cover the framed transport and public command tests. Worker #426 reviewed empty provider demand. Coverage includes readiness and the offline command regression."
+lastReviewedCommit: "77d374e5aea46bef3513da4931ab26de1d3b76f7"
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. The existing provider-impact and runtime rules cover the framed transport and public command tests. Worker #426 reviewed empty provider demand. Coverage includes readiness and the offline command regression. Worker #428. The current snapshot, provider, solver and Study test routes cover the explicit missing-volume correction. No change to path ownership."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.

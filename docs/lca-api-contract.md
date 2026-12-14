@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Frozen provider evidence has no online API, job, result, storage or snapshot contract change. Worker #426 reviewed empty provider demand. HTTP requests, artifacts, numerical inputs and result identity remain unchanged."
+lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Frozen provider evidence has no online API, job, result, storage or snapshot contract change. Worker #426 reviewed empty provider demand. HTTP requests, artifacts, numerical inputs and result identity remain unchanged. Worker #428. Clarified when provider volume fallback counts include explicit unknowns. No result format or endpoint change."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -449,7 +449,7 @@ Provider-link 的运行时决策顺序、默认 provider rule、candidate eligib
 - `candidate_summary`：same-flow reference-port candidate 数量分布。所有 exact-flow、opposite-sign quantitative-reference port eligible，包括同一 Process 的候选；same-sign reference 和 non-reference exchange 作为 rejected evidence。
 - `resolution_summary`：resolved strategy 与 unresolved reason 分布。
 - `geography_summary`：地理层级、strategy × geography tier、supply-region anchor 来源、exchange location 覆盖情况和 location 粒度分布。
-- `volume_weight_summary`：基于 `annualSupplyOrProductionVolume` 的权重数据可用性与 fallback-to-one 情况。
+- `volume_weight_summary`：基于 `annualSupplyOrProductionVolume` 的权重数据可用性与 fallback-to-one 情况。遇到[显式缺失标志](provider-linking.md)且没有其他可用数值时，计入回退次数。
 - `gap_summary`：no-provider gap 的 top flows 与 top processes。
 
 `provider_decision_diagnostics` 中与 reference-output eligibility 相关的字段包括：

@@ -18,9 +18,9 @@ checkPaths:
   - crates/solver-worker/src/bin/study_compile.rs
   - crates/solver-worker/src/bin/model_calculate.rs
   - docs/agents/contracts/study-compiler-contract.md
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Study retains its own exact-zero policy and rejects prepared inputs bound to the prior calculation fingerprint."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. Prepared inputs carrying the preceding opaque calculation reference are rejected. Study arithmetic, pins and historical artifacts are unchanged."
 related:
   - study-p0-calculation-profile.md
   - ../repo-validation.md

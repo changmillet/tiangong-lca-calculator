@@ -42,8 +42,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Added v1 and v2 parity, drift rejection and an opt-in large historical family check. Worker #426 reviewed empty provider demand. Added empty input, missing evidence, conflicting coverage and nonempty controls."
+lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Added v1 and v2 parity, drift rejection and an opt-in large historical family check. Worker #426 reviewed empty provider demand. Added empty input, missing evidence, conflicting coverage and nonempty controls. Worker #428. Added literal marker, valid quantity, fallback, snapshot and prepared-input checks for the new calculation identity."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -256,7 +256,7 @@ explicit CI gate must run it. It does not prove hosted-pooler deployment.
 
 Run the baseline gates plus the `nonregional_`, `c01_`, and `c02_` snapshot-builder tests and the library `lcia_nonregional`, `calculation_contract`, `calculation_evidence`, `signed_flow`, `readiness`, `db`, `queue`, and `snapshot_source_closure` tests. Cover exact `(flow_id, flow_version, exchangeDirection)` biosphere `B` / LCIA `C` axis separation across both Mode A (`directional_lcia = false`) and Mode B (`directional_lcia = true`), dual-direction opposite-sign CFs (e.g., Water use), zero wrong-direction characterization on Output-only CFs, preservation of historical `unique_supported_direction_by_flow` replay only when `biosphere_axis_policy` is absent, fatal (`unsupported_direction > 0`, `invalid > 0`) versus normal (`unmatched > 0`) LCIA coverage separation across readiness/build/reuse/solve gates, isolation of global `private.lca_active_snapshots` from `include_user_id`/`data_scope`/`request_roots` builds, same-process net exchange merging and controlled avoided-burden balancing (`BalanceSignMode::AvoidedBurdenSameSign` for negative Product Input and negative Waste Output while leaving positive co-product Outputs uncredited and preserving singular/self-loop safeguards), and calculation contract fingerprint invalidation.
 
-For `sparse-signed-flow-balance.v3` with `lcia_static_cache 1.2.5`, inspect the built `calculation_contract` binary with no arguments and verify `00cd4be06b84fb85b3cbe7db34eabbec6fe6c99abf931b19f7cbdf8da837e97f`. Check rejection of `63db28fd…` for new computation, reuse and Study prepared inputs, with historical snapshot decoding intact. Run the `small_nonzero_entries` and `c01_ordinary_solver` tests to exercise tiny signed coefficients, exact cancellation, amplification, cached unit and batch solves, and both coverage settings. Keep deployment and activation separate from these offline checks.
+For `sparse-signed-flow-balance.v3` with `lcia_static_cache 1.2.5`, inspect the built `calculation_contract` binary with no arguments and verify `a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567`. Run the `annual_volume_` and `split_by_process_volume_` tests. Verify that both explicit missing markers fall back to 1 when no language supplies a value and that 9999 remains a valid measured quantity. Check rejection of `00cd4be0…` and `63db28fd…` for new computation, reuse and Study prepared inputs, with historical snapshot decoding intact. Run the `small_nonzero_entries` and `c01_ordinary_solver` tests to exercise tiny signed coefficients, exact cancellation, amplification, cached unit and batch solves, and both coverage settings. Keep deployment and activation separate from these offline checks.
 
 Verify the checked-in prepared defaults against the original Data checkout and unchanged Platform cache (both are read-only):
 

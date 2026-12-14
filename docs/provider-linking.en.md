@@ -23,9 +23,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder.rs
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Reviewed finite coefficients after routing. Netting rules and singular and self-loop safeguards remain unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. Specified both exact annual-volume markers and the unchanged positive quantity and fallback rules."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -86,6 +86,8 @@ The default `split_by_process_volume` policy applies the same candidate rules du
 1. **Supply region.** Use a usable `exchange.location` first, then the location of the Process containing the exchange. If neither is usable, record an unspecified region.
 2. **Geographic tier.** Select the first nonempty tier in this order: same subnational area, same country, same region, global, other. Volumes in other tiers do not compete.
 3. **Annual volume.** Read the first parseable finite positive number from the provider's `annualSupplyOrProductionVolume` text or multilingual `#text` as its raw weight. The parser reads the leading whitespace-delimited token and removes commas. Unit suffixes do not trigger conversion. Missing, invalid, nonfinite or nonpositive values receive a fixed weight of `1`. If all weights fall back to 1, shares are equal. Partial fallbacks are normalized together with valid values. Diagnostics count the fallbacks. Interpreting the shares requires checking units, periods and reporting boundaries, particularly where separate Process identities may cite the same production figure.
+
+The complete values `9999 missing-data-sentinel/year` and `9999 缺失数据占位值/年` indicate missing annual production. Leading, separating and trailing whitespace is immaterial. Continue to the next language entry. If no valid value remains, use weight 1 and record the fallback. Both `9999` and `9999 kg/year` are genuine numeric inputs.
 
 ## Write the matrix and check the boundary
 

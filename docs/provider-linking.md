@@ -23,9 +23,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder.rs
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 3e53d35a72fb32fb94589752b50b6809f63d77a3
-lastReviewedNote: "Worker #420 reviewed the numerical contract. 复核供应平衡后进入矩阵的微量系数。净额归并、自环与奇异风险检查保持不变。"
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #428. 列出年供应量的两个明确缺失标志，核对正常正数、后续语言和缺失回退规则。"
 related:
   - docs/provider-linking.en.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -86,6 +86,8 @@ Worker 按 `(Flow UUID, resolved version)` 为定量参考交换建立索引。�
 1. **供应区域。** 优先使用该笔交换可用的 `exchange.location`，其次使用该过程可用的所在地，两者均不可用时记为未指定。
 2. **地域层级。** 按同一地方行政区、同一国家、同一区域、全球、其他的顺序，取第一个非空层级。跨层级的产量不参与比较。
 3. **年产量。** 从供应者的 `annualSupplyOrProductionVolume` 文本或多语言 `#text` 中读取首个可解析的有限正数作为原始权重。解析器取文本开头由空白分隔的数值，移除其中的逗号；单位后缀不触发换算。缺失、非法、非有限或非正值使用固定权重 `1`。全部回退时层内均分，部分回退时与有效数值一起归一化。诊断记录回退次数。解释份额时须核对单位、期间和统计口径，尤其注意不同 Process 身份可能引用同一份实际产量。
+
+完整文本 `9999 missing-data-sentinel/year` 与 `9999 缺失数据占位值/年` 表示年供应量缺失。首尾空白与分隔空白不影响识别。继续读取后续语言，如无可用数值则回退到权重 1，并记录回退次数。`9999` 和 `9999 kg/year` 仍按真实数值处理。
 
 ## 写入矩阵并检查边界
 

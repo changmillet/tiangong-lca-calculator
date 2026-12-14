@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Reviewed both offline transport paths and the shared frozen compiler. Worker #426 reviewed empty provider demand. Only the threshold comparison changes. Compiler, solver, eligibility and coefficient generation are unchanged."
+lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Reviewed both offline transport paths and the shared frozen compiler. Worker #426 reviewed empty provider demand. Only the threshold comparison changes. Compiler, solver, eligibility and coefficient generation are unchanged. Worker #428. Provider-volume input parsing stays with the snapshot builder. The opaque calculation identity changes without a new API."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
