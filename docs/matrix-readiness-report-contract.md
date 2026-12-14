@@ -34,8 +34,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Provider evidence continues to reflect actual eligibility on the selected numerical axis."
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. Documented the distinct local selection evidence and explicit truncation semantics."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -74,6 +74,15 @@ Provider-link 的运行时决策顺序由 `docs/provider-linking.md` 维护。�
 - `policy`: provider write percentage、unmatched / unresolved provider 容忍度、singular risk、LCIA factor、factorization 和 negative LCIA anomaly 策略。
 
 JSON 输入中的有限双精度数值必须保留写出时的浮点位。文件摘要用于确认原始输入，数值往返测试用于验证解码。两项校验分别执行。数值读取策略已进入计算身份，历史证据和旧报告仍按原身份解释。
+
+## 请求根选择的本机证据
+
+请求根筛选成功后，`snapshot_builder` 可在 `--report-dir` 生成独立的 `request-root-closure-<run UUID>.json`。外层版本为 `request_root_closure_diagnostic_file.v1`，内层为 `request_root_closure_diagnostics.v1`。报告在后续编译和 LCIA 覆盖校验之前写入。报告存在只说明已完成选择，不能证明已生成矩阵、得到得分或符合发布条件。若选择本身失败、关闭报告、空间不足或写入出错，可能没有文件。
+
+- `pretrim_candidate_index` 指向裁剪前的候选位置，`selected_axis_index` 只指向选中的过程行，未保留时为空。两者均不能直接当成最终矩阵索引。源交换和合并后的净交换分别标识定位空间，后者不能代表完整的合并成员清单。
+- 分开记录非根过程解析失败、Flow 版本不可解析以及供应决定。未给版本时不推定版本。仅在当前授权候选内统计可见参考口、符号合格过程、来源门禁接受过程和路由实际选中过程。未执行的检查可为空。隐式路由不计只因显式请求而补入的根。供应记录覆盖拒绝、多候选及筛除情况，不能当作全量成功边清单。
+- 最多保留 64 项事件，每项最多 16 条候选，定位文本超过 128 字节时省略，文件至多 512 KiB。优先保留路由失败。`events_observed` 包含保留、隐藏和截断三部分，阶段数统计截断前的事件。每项另记隐藏与截断的参考口数。
+- 仅在身份绑定吻合时列出公开状态 100 的过程标识，不输出私有过程身份、名称、正文或完整错误消息。复用本机空间与保留策略，Unix 上从创建时即限制为本人可读写。该文件不上传，不改变公共响应、供应分配、计算身份或数值门禁。
 
 ## 路由后净对角检查
 

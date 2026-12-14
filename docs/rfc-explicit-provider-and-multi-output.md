@@ -22,8 +22,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/tidas_process_semantics.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. The root version does not imply a new supply scenario, version fallback or allocation policy."
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. Failed explicit hints are recorded under the existing enablement and visibility rules."
 related:
   - AGENTS.md
   - docs/provider-linking.md

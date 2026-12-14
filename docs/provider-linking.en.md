@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Separated a requested Process revision from membership in the default provider pool."
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. Distinguish rejection during traversal from a later absence on the smaller axis."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -128,6 +128,10 @@ An unknown policy is an error. For certificate-grade Scope Closure, the database
 | Did the exchange balance? | Check the balance equation above using each provider’s `routing_weight`, `reference_coefficient` and `activity_requirement`. For an unresolved exchange, inspect the `failure_reason` and the snapshot boundary policy. |
 
 The `residual_edges_total` and `a_balance_edges_written` counters describe residual and written edges. The historical `input_edges_total` and `a_input_edges_written` fields are compatibility projections. Diagnostic exports and readiness reports use the compiled decisions so their explanations trace back to the same evidence. [Matrix readiness report](matrix-readiness-report-contract.md)
+
+## Candidate history before the final axis
+
+A final `no_provider_candidates` describes the remaining axis. Review [local request-root selection evidence](matrix-readiness-report-contract.md) to distinguish an earlier routing or lineage rejection, an excluded Process, and a missing eligible port. A selected root can contribute to closure without being an implicit supplier or an independent demand. Under the default volume rule, overlapping model relationships can remain as evidence while both providers are retained. Under strict selection the same overlap can require an explicit binding. Compare only reports from the same rule and source revisions.
 
 ## Product allocation and historical formats
 

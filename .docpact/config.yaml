@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: "2026-12-15"
-lastReviewedCommit: "1bce71de8bcca96500435e974d0cf868e7eb0bb8"
-lastReviewedNote: "Worker #302. Route exact request-root admission and provider eligibility to the corresponding contracts."
+lastReviewedCommit: "4a1904dab14b41cee732a91c63a682b206080907"
+lastReviewedNote: "Worker #304. Bind local closure evidence and retention helpers to provider and readiness review."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.
@@ -235,6 +235,8 @@ routing:
         - docs/agents/repo-validation.md
     snapshot-and-provider:
       paths:
+        - crates/solver-worker/src/bin/snapshot_builder/closure_diagnostics.rs
+        - crates/solver-worker/src/local_reports.rs
         - crates/solver-worker/src/bin/snapshot_builder/requested_versions.rs
         - crates/solver-worker/src/bin/snapshot_builder.rs
         - crates/solver-worker/src/types.rs
@@ -619,6 +621,8 @@ rules:
     scope: repo
     repo: worker
     triggers:
+      - path: crates/solver-worker/src/bin/snapshot_builder/closure_diagnostics.rs
+        kind: runtime-code
       - path: crates/solver-worker/src/bin/snapshot_builder/requested_versions.rs
         kind: runtime-code
       - path: crates/solver-worker/src/provider_volume.rs
@@ -715,6 +719,10 @@ rules:
     scope: repo
     repo: worker
     triggers:
+      - path: crates/solver-worker/src/bin/snapshot_builder/closure_diagnostics.rs
+        kind: runtime-code
+      - path: crates/solver-worker/src/local_reports.rs
+        kind: runtime-code
       - path: crates/solver-core/src/productivity.rs
         kind: runtime-code
       - path: crates/solver-core/src/productivity/**

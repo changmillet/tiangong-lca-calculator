@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Documented supplemental root membership, provider role and evidence."
+lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
+lastReviewedNote: "Worker #304. Documented observation after admission, before candidate pruning, and local file handling."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -190,6 +190,10 @@ The shared claim transport lives in `crates/solver-worker/src/worker_jobs/claim.
 ### Exact roots of a request-scoped build
 
 The ordinary builder first loads its default eligible candidates. `snapshot_builder/requested_versions.rs` separately retrieves any missing exact Process root under the same scope, verifies its eligibility and records its identity and source digest in the build configuration. A supplemental Process can anchor the requested calculation without entering unrelated implicit provider pools. The final axis is checked before fingerprinting and reuse. The frozen certificate path retains its existing manifest-bound selection.
+
+### Selection evidence before pruning
+
+For request-root traversal the builder collects bounded evidence from actual candidate and exclusion decisions. Implicit selection observes only eligible ports. Explicit hints retain their independent controls. After a valid selection, the builder may write a private local diagnostic before compilation and LCIA coverage checks. A failed later build may therefore have this file without a ready matrix or a published snapshot. No object upload, new response type or cache identity follows from the report.
 
 ### Scope closure and certificate-bound build
 

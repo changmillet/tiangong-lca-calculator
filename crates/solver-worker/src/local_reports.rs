@@ -217,7 +217,7 @@ pub fn write_optional_local_report_files(
 
     let mut written_paths = Vec::with_capacity(files.len());
     for (path, bytes) in files {
-        match fs::write(&path, bytes) {
+        match write_report(&path, &bytes) {
             Ok(()) => written_paths.push(path),
             Err(err) if is_storage_full_error(&err) => {
                 for written_path in &written_paths {
@@ -264,10 +264,42 @@ fn collect_local_report_candidates(report_dir: &Path) -> anyhow::Result<Vec<Loca
     Ok(candidates)
 }
 
+fn is_closure_report(path: &Path) -> bool {
+    let Some(stem) = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("request-root-closure-"))
+        .and_then(|s| s.strip_suffix(".json"))
+    else {
+        return false;
+    };
+    Uuid::parse_str(stem).is_ok_and(|id| id.to_string() == stem)
+}
+
+fn write_report(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    if !is_closure_report(path) {
+        return fs::write(path, bytes);
+    }
+    // Keep a partial diagnostic private and outside the set of retained filenames.
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.flush()?;
+    temp.persist_noclobber(path)?;
+    Ok(())
+}
+
 fn is_generated_snapshot_report_file(path: &Path) -> bool {
     let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
+    if is_closure_report(path) {
+        return true;
+    }
     if file_name.starts_with("matrix-readiness-")
         && path
             .extension()
@@ -301,6 +333,59 @@ mod tests {
         path::PathBuf,
         time::{Duration, SystemTime},
     };
+
+    #[test]
+    fn closure_diagnostics_use_a_distinct_retained_filename_namespace() {
+        assert!(super::is_generated_snapshot_report_file(
+            std::path::Path::new("request-root-closure-1df3068a-3f22-46cc-8d3b-ece4870e74fc.json")
+        ));
+        for name in [
+            "request-root-closure-1046.json",
+            "request-root-closure-notes.json",
+            "request-root-closure-1df3068a3f2246cc8d3bece4870e74fc.json",
+            "request-root-closure-1df3068a-3f22-46cc-8d3b-ece4870e74fc.md",
+        ] {
+            assert!(!super::is_generated_snapshot_report_file(
+                std::path::Path::new(name)
+            ));
+        }
+        assert!(super::is_generated_snapshot_report_file(
+            std::path::Path::new("matrix-readiness-existing.json")
+        ));
+        assert!(!super::is_generated_snapshot_report_file(
+            std::path::Path::new("user-source.json")
+        ));
+    }
+
+    #[test]
+    fn closure_report_is_private_and_does_not_replace_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("request-root-closure-1df3068a-3f22-46cc-8d3b-ece4870e74fc.json");
+        let policy = LocalSnapshotReportPolicy {
+            mode: LocalSnapshotReportMode::Force,
+            ..LocalSnapshotReportPolicy::default()
+        };
+        let write = |data: &[u8]| {
+            super::write_optional_local_report_files(
+                dir.path(),
+                vec![(path.clone(), data.to_vec())],
+                policy,
+            )
+        };
+        write(b"original").unwrap();
+        assert!(write(b"replacement").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
 
     #[test]
     fn retention_deletes_expired_reports_and_excess_oldest_files() {
