@@ -15,6 +15,13 @@ whenToUpdate:
   - 当 crates/solver-worker/src/bin/matrix_readiness.rs 的 CLI contract 变化时
   - 当 snapshot_builder 暴露 matrix-readiness artifact 的方式变化时
 checkPaths:
+  - crates/solver-core/src/productivity.rs
+  - crates/solver-core/src/productivity/**
+  - crates/solver-worker/src/preflight.rs
+  - crates/solver-worker/src/preflight/**
+  - crates/solver-worker/src/provider_volume.rs
+  - crates/solver-worker/src/provider_geography.rs
+  - crates/solver-worker/tests/productivity_preflight.rs
   - docs/matrix-readiness-report-contract.md
   - docs/provider-linking.md
   - crates/solver-worker/src/readiness.rs
@@ -24,9 +31,9 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
-lastReviewedNote: "Worker #426 reviewed empty provider demand. Documented zero-denominator evidence and retained the warning and actual failure checks. Worker #428. Reviewed missing-volume diagnostics. Existing matrix acceptance thresholds, provider policy names and report structure are unchanged."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Documented the opt-in request, sparse archive, evidence, acceptance and numerical limits."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -63,6 +70,44 @@ Provider-link 的运行时决策顺序由 `docs/provider-linking.md` 维护。�
 - `compiled_graph`（可选）：fresh build 时包含以 `(Flow UUID, resolved version)` 标识的技术/报告流以及以 `(Flow UUID, resolved version, exchangeDirection)` 标识的基本流（additive `CompiledFlow.direction`）、`reference_ports`、`balance_resolutions`、`unresolved_balances`，以及兼容的 provider decision projection（含受控避免负荷候选标记 `accepted_avoided_burden_reference` / `rejected_opposite_sign_avoided_burden_reference`）。没有该字段时仍可验证 coverage/compute，但逐边解释证据会为空。
 - `lcia_factor_coverage`（可选 additive `LciaFactorCoverageCounts`）：fresh build 启用 LCIA 且存在基本流观测时传入，用于区分致命覆盖缺陷（`unsupported_direction > 0`、`invalid > 0`）与正常无特征化因子基本流（`unmatched > 0`）。
 - `policy`: provider write percentage、unmatched / unresolved provider 容忍度、singular risk、LCIA factor、factorization 和 negative LCIA anomaly 策略。
+
+## 可选的供给矩阵诊断
+
+只有显式指定 `--preflight request.json` 才执行。使用独立且尚不存在的输出路径。原有命令和快照构建流程保持原行为。以下命令中第一条读取带真实覆盖信息且启用分解检查的 v2 输入，第二条读取只保留 `ModelSparseData` 的档案。每个请求分别绑定对应文件。
+
+```bash
+matrix_readiness --input input.json --preflight request.json --out extended.json
+matrix_readiness --input sparse.json --sparse-only --preflight archive-request.json --out diagnostic.json
+```
+
+请求为 `matrix_preflight_request.v1`。以下示例中的摘要须替换为输入文件原始字节的 SHA-256 小写十六进制值，模型标识须与矩阵完全一致。需求用零基过程索引和有限正值表示，至少一项，索引唯一。近一容差取值为 [0, 1)，下游消费者门槛为正整数。禁止同时使用旧命令的策略覆盖选项。
+
+```json
+{
+  "schema_version": "matrix_preflight_request.v1",
+  "input_sha256": "<64 lowercase hex digits>",
+  "model_version": "00000000-0000-4000-8000-000000000001",
+  "policy": "strict",
+  "near_one_tolerance": 1e-10,
+  "demand": [[0, 1.0]],
+  "high_exposure_min_consumers": 50
+}
+```
+
+### 原始证据和可选输入
+
+- `provider_inputs.units[]` 每项给出 `flow_id`、`flow_version`、`reference_unit`、`evidence_sha256`。调用方负责沿流属性和单位组核实参考单位。`provider_inputs.observations[]` 给出 `process_idx`、`process_id`、`process_version`、`evidence_sha256`、`annual_volume`。年量接受完整结构 `{"amount":500,"unit":"kg","period":"year"}`、完整年度字符串或 `@xml:lang` 与 `#text` 组成的对象或对象数组。多语言数量和同倍率单位须一致，保留括注。裸数字、缺失标志、无周期、未知单位、混入说明文字或数量冲突均不能用于比例分配。已选层级内逐项给出原因，见[供应者链接](provider-linking.md)。这些份额只用于比较。
+- `node_evidence[]` 每项给出同样的过程索引、标识、版本和证据摘要，以及 `intrinsic` 和 `peer`。两项分别允许 `clean`、`finding`、`unchecked`。调用方保留独立检查原件。`possible_reversals[]` 只允许填写 `balance_index` 与 `evidence_sha256`。这些摘要用于溯源，程序不访问外部证据或推定其真实性。
+- 提供图时检查过程轴、版本、原始量与方向、有符号参考基准、路由权重和有符号平衡项。按供应者、消费者、流版本、权重及重复次数核对分配与平衡记录。一个平衡项可能汇总多个原始交换，追溯时还须检查同方向、同位置等合并条件。有供给条目且没有平衡记录和已分配份额时，报告 `balance_provenance_complete=false`。只有稀疏档案时不接受依赖图的证据。有供给边但无供应决策时，单独报告 `decisions_available=false` 与 `provider_decisions_missing`，不能视作份额一致。分配与平衡项矛盾时拒绝输入。
+
+### 如何读取结果
+
+v2 报告增加 `preflight`，其独立版本为 `matrix_preflight_report.v1`。只读稀疏档案时直接返回该对象，无覆盖信息和总体就绪结论。两个模式都保存输入和请求的摘要。成功生成报告后仍须读取策略结果、求解状态和已有阻断项。
+
+1. 以行为供应者、列为消费者的原始 T 为准，求解算子为 I − T。先按强连通分量计算谱半径界，再独立执行分解检查。分量保留成员、分量内原始条目索引和平衡项索引。上界达到 0.70 提醒，达到 0.80 则严格模式拒绝。收敛且下界至少为 1 时为 `nonproductive`。跨越 1、数值不可表示或未收敛的块保留 `unresolved`。近一标志单列。块内负项标记 `signed`，跨块负项也会阻止整图诊断求解。保留原始边和符号。被拒绝的算子单独报告原始 LU 探测结果。
+2. 对可解的非负图使用块级 Perron 缩放和一次迭代精化。在原算子上检查正向与每个指标的转置分量后向误差，容差为 1e−13。正需求及非负右端的活动量下限为 −1e−12。有符号指标允许有符号伴随量。清单、指标或伴随右端的非零乘积下溢到零时，报告求解失败，保留失败环节。`diagnostic_solve.status` 区分 `rejected_operator`、`factorization_failed`、`solve_failed`、`verified`。
+3. `productivity_policy_outcome` 为 `clear`、`warning` 或 `blocked`。严格模式将不受支持、未通过阈值或求解失败写入阻断项，`warn_only` 只增加警告。原有结构和数值阻断保持有效。权重差异、证据缺失及未解决选择单独报告，不会替换图或生成修复操作。
+4. 下游计数排除自身并按可达消费者去重。每个指标按活动量与伴随量乘积的绝对值归一，留存前十、其余非零项数和各过程峰值。路径有重叠，份额不能当作独立排放贡献相加。达到下游门槛且两类检查明确通过才标记 `protected_hub`。本地证据异常与高触达同时成立才优先核查。仅同类异常给出提示，缺证据不推断缺陷。
 
 ## 输出
 

@@ -21,9 +21,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder.rs
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/tidas_process_semantics.rs
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Explicit provider precedence, signed ports and multi-output behavior are unchanged."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Checked explicit selection and signed reference precedence. No new provider or allocation semantics are activated."
 related:
   - AGENTS.md
   - docs/provider-linking.md

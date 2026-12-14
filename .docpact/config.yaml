@@ -1,8 +1,8 @@
 version: 1
 layout: repo
-lastReviewedAt: "2026-12-14"
-lastReviewedCommit: "77d374e5aea46bef3513da4931ab26de1d3b76f7"
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. The existing provider-impact and runtime rules cover the framed transport and public command tests. Worker #426 reviewed empty provider demand. Coverage includes readiness and the offline command regression. Worker #428. The current snapshot, provider, solver and Study test routes cover the explicit missing-volume correction. No change to path ownership."
+lastReviewedAt: "2026-12-15"
+lastReviewedCommit: "bb8aec4d2e915d799f66030e6b442b9f3475551d"
+lastReviewedNote: "Worker #397. Route core productivity, provider and offline preflight changes to the relevant contracts."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.
@@ -187,6 +187,13 @@ routing:
         - scripts/run_scope_closure_provider_qualification.sh
     matrix-readiness:
       paths:
+        - crates/solver-core/src/productivity.rs
+        - crates/solver-core/src/productivity/**
+        - crates/solver-worker/src/preflight.rs
+        - crates/solver-worker/src/preflight/**
+        - crates/solver-worker/src/provider_volume.rs
+        - crates/solver-worker/src/provider_geography.rs
+        - crates/solver-worker/tests/productivity_preflight.rs
         - crates/solver-worker/src/readiness.rs
         - crates/solver-worker/src/bin/matrix_readiness.rs
         - crates/solver-worker/src/bin/snapshot_builder.rs
@@ -610,6 +617,12 @@ rules:
     scope: repo
     repo: worker
     triggers:
+      - path: crates/solver-worker/src/provider_volume.rs
+        kind: runtime-code
+      - path: crates/solver-worker/src/provider_geography.rs
+        kind: runtime-code
+      - path: crates/solver-worker/src/preflight/providers.rs
+        kind: runtime-code
       - path: docs/implicit-regional-supply-mix-modeling.md
         kind: theory-doc
       - path: docs/implicit-regional-supply-mix-modeling.en.md
@@ -698,6 +711,20 @@ rules:
     scope: repo
     repo: worker
     triggers:
+      - path: crates/solver-core/src/productivity.rs
+        kind: runtime-code
+      - path: crates/solver-core/src/productivity/**
+        kind: runtime-code
+      - path: crates/solver-worker/src/preflight.rs
+        kind: runtime-code
+      - path: crates/solver-worker/src/preflight/**
+        kind: runtime-code
+      - path: crates/solver-worker/src/provider_volume.rs
+        kind: runtime-code
+      - path: crates/solver-worker/src/provider_geography.rs
+        kind: runtime-code
+      - path: crates/solver-worker/tests/productivity_preflight.rs
+        kind: validation-test
       - path: docs/matrix-readiness-report-contract.md
         kind: runtime-contract
       - path: crates/solver-worker/src/readiness.rs

@@ -36,9 +36,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Reviewed both offline transport paths and the shared frozen compiler. Worker #426 reviewed empty provider demand. Only the threshold comparison changes. Compiler, solver, eligibility and coefficient generation are unchanged. Worker #428. Provider-volume input parsing stays with the snapshot builder. The opaque calculation identity changes without a new API."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Documented the separate diagnostic path and shared pure geography helpers."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -103,6 +103,10 @@ Keep these constraints in mind before editing `crates/solver-core/**` or worker 
 - If a change affects factorization reuse, provider matching, or snapshot payload shape, review worker and persistence paths together.
 - `solve_all_unit` treats Calculation Bundle partitions plus manifest as the complete result. Optional presentation exports are independent explicit jobs and never gate readiness. Its query artifact is a bounded deterministic chunk index, while the retained HDF5 result row is only a compatibility descriptor; neither path may reconstruct a process-by-impact `h_matrix`.
 - The factorization cache accounts retained CSC capacities plus UMFPACK's workload-reported symbolic/numeric object sizes, enforces a hard byte capacity with deterministic LRU eviction, and releases invalidated entries immediately. Pre-factorization admission uses deployment-tuned fill-in headroom and must not be described as input-independent constant memory.
+
+## Offline productivity diagnostic
+
+The optional `matrix_readiness --preflight` path binds the original bytes and request before applying the existing readiness checks. `solver-core/src/productivity.rs` owns a private copy of the supply operator, SCC bounds and the checked block solver. `solver-worker/src/preflight.rs` binds the graph, applies diagnostic policy and reports demand-specific exposure. The preflight and snapshot builder share the pure geography helpers in `provider_geography.rs`. Only the preflight uses `provider_volume.rs`. No job, stored snapshot, fingerprint or HTTP response consumes the new diagnostic automatically.
 
 ## Stable Path Map
 

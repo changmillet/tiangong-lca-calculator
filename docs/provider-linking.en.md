@@ -23,9 +23,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder.rs
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Specified both exact annual-volume markers and the unchanged positive quantity and fallback rules."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Documented diagnostic tier selection and evidence checks. Frozen provider choices and calculation identity stay unchanged."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -157,3 +157,7 @@ Worker assigns matrix indices only to Flow revisions actually referenced by the 
 Allocation has its own version constraints. New calculations using `tidas-reference-allocation-v5` check the stored allocation marker. Both certificate scope and the frozen data snapshot must declare compatible versions. Deployment requires the corresponding Database and Edge producers of this marker. Historical allocation artifacts remain decodable and readable.
 
 Worker also stages strictly opt-in primitives for exchange-level `common:other -> tiangong:defaultProvider` linking (disabled by default under `signed-flow-balance-v1`) and multi-output co-product conservation checks (`resolve_all_co_product_allocations`). Default snapshot compilation and contract descriptors remain unchanged until the cross-repository schema, database, and axis prerequisites documented in the [Explicit defaultProvider and multi-output RFC](rfc-explicit-provider-and-multi-output.md) are completed.
+
+## Offline comparison of provider shares
+
+[`matrix_readiness --preflight`](matrix-readiness-report-contract.md) can compare frozen shares with a diagnostic split. A unique explicit provider or selected model result takes precedence. Automatic selection uses eligible signed reference ports after lineage filtering. It prefers the same model ID and exact version, then the best available geographical tier within the remaining pool. A single supplier keeps its full share. A multi-provider tier requires a comparable annual observation for every member. If any is ineligible the comparison uses equal shares and records the causes. The frozen graph, including any unresolved decision, remains the only input to numerical calculations.

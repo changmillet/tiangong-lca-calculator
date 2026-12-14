@@ -25,9 +25,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Frozen provider evidence has no online API, job, result, storage or snapshot contract change. Worker #426 reviewed empty provider demand. HTTP requests, artifacts, numerical inputs and result identity remain unchanged. Worker #428. Clarified when provider volume fallback counts include explicit unknowns. No result format or endpoint change."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
+lastReviewedNote: "Worker #397. Confirmed that HTTP responses, jobs and the calculation identity remain unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

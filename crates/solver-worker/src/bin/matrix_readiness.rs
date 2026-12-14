@@ -1,6 +1,7 @@
 #![allow(clippy::struct_excessive_bools)]
 
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -16,6 +17,15 @@ struct Cli {
     input: PathBuf,
     #[arg(long)]
     out: PathBuf,
+    /// Add a digest-bound offline productivity diagnostic without changing the snapshot.
+    #[arg(long, value_name="REQUEST_JSON", conflicts_with_all=[
+        "allow_equal_fallback","allow_medium_singular_risk","allow_high_singular_risk",
+        "no_require_lcia_factors","no_factorization","sample_solve_unit_limit","negative_lcia_policy"
+    ])]
+    preflight: Option<PathBuf>,
+    /// Read just a frozen `ModelSparseData` payload. No coverage or readiness verdict is inferred.
+    #[arg(long, requires = "preflight")]
+    sparse_only: bool,
     #[arg(long, default_value_t = false)]
     allow_equal_fallback: bool,
     #[arg(long, default_value_t = false)]
@@ -49,9 +59,52 @@ impl From<CliComputeAnomalyPolicy> for ComputeAnomalyPolicy {
     }
 }
 
+fn publish(path: &std::path::Path, report: &impl serde::Serialize) -> anyhow::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut output = tempfile::NamedTempFile::new_in(parent)?;
+    {
+        // A complete graph can contain hundreds of thousands of exchange
+        // witnesses. Buffer the small serializer writes before atomic publication.
+        let mut buffer = std::io::BufWriter::new(&mut output);
+        serde_json::to_writer_pretty(&mut buffer, report)?;
+        buffer.write_all(b"\n")?;
+        buffer.flush()?;
+    }
+    output.persist_noclobber(path)?;
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let input_bytes = fs::read(&cli.input)?;
+    if let Some(path) = &cli.preflight {
+        let request_bytes = fs::read(path)?;
+        if cli.sparse_only {
+            let report = solver_worker::preflight::inspect_sparse(&input_bytes, &request_bytes)?;
+            publish(&cli.out, &report)?;
+            println!(
+                "[matrix_readiness] productivity={:?} out={}",
+                report.productivity_policy_outcome,
+                cli.out.display()
+            );
+            return Ok(());
+        }
+        let report = solver_worker::preflight::inspect(&input_bytes, &request_bytes)?;
+        publish(&cli.out, &report)?;
+        println!(
+            "[matrix_readiness] status={:?} next_action={} blockers={} findings={} out={}",
+            report.readiness.status,
+            report.readiness.next_action,
+            report.readiness.blockers.len(),
+            report.readiness.findings.len(),
+            cli.out.display()
+        );
+        return Ok(());
+    }
     let mut input: MatrixReadinessInput = serde_json::from_slice(&input_bytes)?;
     input.policy = merge_policy_overrides(input.policy, &cli);
     let report = verify_matrix_readiness(&input);
