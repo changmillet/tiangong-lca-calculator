@@ -25,8 +25,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Reviewed missing-volume diagnostics. Existing matrix acceptance thresholds, provider policy names and report structure are unchanged."
+lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
+lastReviewedNote: "Worker #426 reviewed empty provider demand. Documented zero-denominator evidence and retained the warning and actual failure checks. Worker #428. Reviewed missing-volume diagnostics. Existing matrix acceptance thresholds, provider policy names and report structure are unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -85,7 +85,7 @@ Provider-link 的运行时决策顺序由 `docs/provider-linking.md` 维护。�
 | Code | 触发条件 | 默认处置方向 | Policy 是否可放宽 |
 | --- | --- | --- | --- |
 | `technosphere_boundary_policy_unsupported` | config 中 boundary policy 不是 `closed` / `open` / `cutoff` | 修正显式边界策略后重跑 | 否 |
-| `provider_closure_write_pct_below_policy` | `closed` boundary 下 `coverage.matching.a_write_pct` 低于阈值 | 修复 signed-flow closure 后重跑 | 是，调整 `min_provider_write_pct` |
+| `provider_closure_write_pct_below_policy` | `closed` boundary 下 `coverage.matching.a_write_pct` 低于阈值，且未证实待平衡边集合为空 | 修复 signed-flow closure 后重跑 | 是，调整 `min_provider_write_pct` |
 | `provider_closure_unmatched` | `closed` boundary 下未闭合 residual 超过容忍度 | 引入相反符号 reference port 或修复 flow identity 后重跑 | 是，调整 `max_unmatched_no_provider` |
 | `provider_closure_reference_provider_missing` | legacy compiled graph 的实际 decision 仅存在 non-reference output candidate | 发布完整 reference Process 后重跑；新 signed-flow graph 通常由 `unresolved_balances` 直接解释 | 否 |
 | `provider_closure_multi_unresolved` | `coverage.matching.matched_multi_unresolved` 超过 `policy.max_multi_unresolved`，默认 `0` | 修复多 provider 决策后重跑 | 是，调整 `max_multi_unresolved` |
@@ -109,6 +109,8 @@ Provider-link 的运行时决策顺序由 `docs/provider-linking.md` 维护。�
 上述默认值属于 generic `matrix_readiness` / snapshot diagnostic contract。Certificate-grade Scope Closure 的调用绑定固定为 `cutoff`，并通过已有 `scope_closure_binding` 显式启用 `allow_medium_singular_risk`：`medium` 仍以 `singular_risk_medium` warning 和完整计数进入 readiness/closure evidence，但不再单独阻断数值 snapshot 或证书；`high`、实际 factorization/sample solve 失败和非有限计算仍 fail closed。冻结输入若为 `closed` 或 `open`，Worker 在进入 scan/build 前以 `scope_closure_boundary_policy_must_be_cutoff` 拒绝；在 `cutoff` 下，closure percentage、unmatched provider 与 multi-unresolved 只保留为 warning/evidence。通用 CLI 仍可显式运行 `closed/open/cutoff`，并默认继续阻断 medium，因此本报告的三策略 schema 和历史可读性不变。
 
 ## Findings
+
+**空分母的判定。** 当没有需要供应方匹配的边时，覆盖报告中的 `a_write_pct` 沿用兼容值 `0.0`。若编译图和覆盖统计的匹配、缺口及写入计数都为零，过程轴非空且与矩阵规模、归一化参考过程数和逐过程参考端口一致，同时没有技术矩阵项、供应决策、平衡分配或未解决余额，则不对空分母应用最低写入率。保留 `provider_closure_no_input_edges` 警告。缺少编译图、统计不一致、存在实际待平衡边时仍按原阈值判定。其他阻断项独立生效。
 
 `findings` 表示非阻塞发现。存在 warning 但没有 blocker 时，报告仍可为 `passed`，但 `next_action` 会变为 `manual_review_warnings`。
 

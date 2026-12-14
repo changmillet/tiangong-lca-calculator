@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Clarified when provider volume fallback counts include explicit unknowns. No result format or endpoint change."
+lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Frozen provider evidence has no online API, job, result, storage or snapshot contract change. Worker #426 reviewed empty provider demand. HTTP requests, artifacts, numerical inputs and result identity remain unchanged. Worker #428. Clarified when provider volume fallback counts include explicit unknowns. No result format or endpoint change."
 related:
   - AGENTS.md
   - .docpact/config.yaml

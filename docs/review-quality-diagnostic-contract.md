@@ -29,8 +29,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Review calculations consume the Worker provider-volume correction without a new report or admission status."
+lastReviewedCommit: 77d374e5aea46bef3513da4931ab26de1d3b76f7
+lastReviewedNote: "Worker #426 reviewed empty provider demand. An empty denominator can retain just the provider warning. Review remains informational. Worker #428. Review calculations consume the Worker provider-volume correction without a new report or admission status."
 related:
   - AGENTS.md
   - .docpact/config.yaml
