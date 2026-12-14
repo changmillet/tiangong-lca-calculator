@@ -375,6 +375,59 @@ pub fn verify_matrix_readiness(input: &MatrixReadinessInput) -> MatrixReadinessR
     }
 }
 
+// The coverage format represents 0/0 as 0.0. Only a populated graph and
+// consistent counters can establish that there was no provider work to do.
+// Retained coverage without its graph keeps the original conservative check.
+fn verified_empty_provider_demand(input: &MatrixReadinessInput) -> bool {
+    let Some(graph) = &input.compiled_graph else {
+        return false;
+    };
+    let counts = &input.coverage.matching;
+    let native = &graph.matching_stats;
+    let scale = &input.coverage.matrix_scale;
+    let reference = &input.coverage.reference;
+    counts.a_write_pct == 0.0
+        && counts.input_edges_total == 0
+        && counts.residual_edges_total == 0
+        && counts.a_input_edges_written == 0
+        && counts.a_balance_edges_written == 0
+        && counts.matched_unique_provider == 0
+        && counts.matched_multi_provider == 0
+        && counts.matched_multi_resolved == 0
+        && counts.matched_multi_unresolved == 0
+        && counts.matched_multi_fallback_equal == 0
+        && counts.unmatched_no_provider == 0
+        && native.input_edges_total == 0
+        && native.residual_edges_total == 0
+        && native.a_input_edges_written == 0
+        && native.a_balance_edges_written == 0
+        && native.matched_unique_provider == 0
+        && native.matched_multi_provider == 0
+        && native.matched_multi_resolved == 0
+        && native.matched_multi_unresolved == 0
+        && native.matched_multi_fallback_equal == 0
+        && native.unmatched_no_provider == 0
+        && scale.process_count > 0
+        && usize::try_from(scale.process_count).ok() == Some(graph.processes.len())
+        && i64::from(input.payload.process_count) == scale.process_count
+        && reference.process_total == scale.process_count
+        && reference.normalized_process_count == scale.process_count
+        && reference.invalid_reference_count == 0
+        && reference.missing_reference_count == 0
+        && graph.reference_ports.len() == graph.processes.len()
+        && graph
+            .reference_ports
+            .iter()
+            .zip(&graph.processes)
+            .all(|(port, process)| port.process_idx == process.process_idx)
+        && scale.a_nnz == 0
+        && input.payload.technosphere_entries.is_empty()
+        && graph.technosphere_edges.is_empty()
+        && graph.provider_decisions.is_empty()
+        && graph.balance_resolutions.is_empty()
+        && graph.unresolved_balances.is_empty()
+}
+
 fn add_provider_findings(
     input: &MatrixReadinessInput,
     findings: &mut Vec<ReadinessFinding>,
@@ -399,6 +452,7 @@ fn add_provider_findings(
 
     if boundary_policy.requires_closure()
         && matching.a_write_pct < input.policy.min_provider_write_pct
+        && !verified_empty_provider_demand(input)
     {
         push_blocker(
             blockers,
@@ -1136,6 +1190,73 @@ mod tests {
         assert_eq!(report.provider_evidence[0].confidence, "high");
         assert!(report.metrics.compute_stability.factorization_ready);
         assert_eq!(report.metrics.compute_stability.sampled_unit_solves, 2);
+    }
+
+    #[test]
+    fn empty_provider_percentage_requires_corroborating_graph_and_coverage() {
+        let mut input = fixture_input(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            false,
+        );
+        let blocked = |input: &MatrixReadinessInput| {
+            verify_matrix_readiness(input)
+                .blockers
+                .iter()
+                .any(|b| b.code == "provider_closure_write_pct_below_policy")
+        };
+        assert!(blocked(&input));
+        input.coverage.matching.input_edges_total = 0;
+        input.coverage.matching.residual_edges_total = 0;
+        input.coverage.matching.unmatched_no_provider = 0;
+        assert!(blocked(&input));
+        let graph = input.compiled_graph.as_mut().unwrap();
+        graph.provider_decisions.clear();
+        graph.reference_ports = graph
+            .processes
+            .iter()
+            .map(|p| crate::compiled_graph::CompiledReferencePort {
+                process_idx: p.process_idx,
+                flow_id: graph.flows[0].flow_id,
+                flow_version: graph.flows[0].flow_version.clone(),
+                reference_exchange_internal_id: "1".to_owned(),
+                coefficient: 1.0,
+                raw_direction: crate::compiled_graph::CompiledExchangeDirection::Output,
+                raw_amount: 1.0,
+                signed_raw_coefficient: 1.0,
+                source_flow_type: crate::compiled_graph::CompiledSourceFlowType::Product,
+            })
+            .collect();
+        let report = verify_matrix_readiness(&input);
+        assert_eq!(report.status, ReadinessStatus::Passed);
+        assert_eq!(report.next_action, "manual_review_warnings");
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "provider_closure_no_input_edges"
+                    && f.severity == FindingSeverity::Warning)
+        );
+        input.coverage.matching.residual_edges_total = 1;
+        assert!(blocked(&input));
+        input.coverage.matching.residual_edges_total = 0;
+        input
+            .compiled_graph
+            .as_mut()
+            .unwrap()
+            .matching_stats
+            .a_balance_edges_written = 1;
+        assert!(blocked(&input));
+        input.compiled_graph.as_mut().unwrap().matching_stats = CompiledMatchingStats::default();
+        input.coverage.matrix_scale.a_nnz = 1;
+        assert!(blocked(&input));
+        input.coverage.matrix_scale.a_nnz = 0;
+        input.compiled_graph.as_mut().unwrap().reference_ports.pop();
+        assert!(blocked(&input));
+        input.compiled_graph = None;
+        assert!(blocked(&input));
     }
 
     #[test]

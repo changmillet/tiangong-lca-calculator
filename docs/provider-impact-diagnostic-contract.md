@@ -18,8 +18,8 @@ checkPaths:
   - crates/solver-worker/tests/provider_impact_cli.rs
   - crates/solver-worker/tests/fixtures/provider_impact_v1/**
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Documented framed v2 request and report bytes, limits and shared v1 checks."
+lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Documented framed v2 request and report bytes, limits and shared v1 checks. Worker #426 reviewed empty provider demand. Clarified the warning and the distinction from an unresolved residual."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -190,6 +190,8 @@ or save/publication gate. Scope always states:
   "lcia": "not_evaluated"
 }
 ```
+
+For a complete graph with no provider demand, a reported zero write percentage has an empty denominator. The [readiness contract](matrix-readiness-report-contract.md) requires corroborating graph, reference, matrix and counter evidence before skipping this percentage comparison. The no-input warning remains visible. A positive denominator with missing providers retains the normal threshold and unresolved-balance checks.
 
 Consumers requiring a complete effective Process axis, latest omitted Flow resolutions
 and visible Model reference checks require the exact `frozen_selection_contract`

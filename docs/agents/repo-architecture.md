@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Reviewed both offline transport paths and the shared frozen compiler."
+lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Reviewed both offline transport paths and the shared frozen compiler. Worker #426 reviewed empty provider demand. Only the threshold comparison changes. Compiler, solver, eligibility and coefficient generation are unchanged."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
