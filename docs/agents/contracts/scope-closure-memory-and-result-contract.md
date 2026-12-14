@@ -27,9 +27,9 @@ checkPaths:
   - docs/agents/contracts/scope-closure-external-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-owned-result.v1.schema.json
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. The calculation identity changes. Closure memory, paging and result formats remain unchanged."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. Checked compact graph accounting and unchanged artifact limits. Provider totals now count numerical processes."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml
@@ -63,6 +63,8 @@ Issue identity and order are deterministic:
 - manifest logical and physical hashes bind the exact bytes and counts required to reconstruct the result.
 
 The raw TIDAS issue-event NDJSON is preserved exactly once as `tidas/issues.ndjson.zst`. Its logical SHA-256, logical byte size, and event count are those of the original verified NDJSON stream, including line framing and excluding the terminal final event. It is not expanded or copied into occurrence partitions. Non-TIDAS issue occurrences are represented by their exact coalesced count and bounded samples; their source graph, reference, provider, matrix, and readiness evidence remains in the frozen closure inputs and bundle.
+
+Provider-universe counts and evidence use the fetched, exact numerical Process membership. Administrative document and edge counts still describe the complete traversal. Reachability for affected-root reporting still uses the complete reference graph. No evidence payload, partition threshold or publication limit changes.
 
 ## Compact root impact and witnesses
 

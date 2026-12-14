@@ -22,8 +22,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/tidas_process_semantics.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. Checked explicit selection and signed reference precedence. No new provider or allocation semantics are activated."
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. Verified independent explicit roots and real provider paths stay eligible."
 related:
   - AGENTS.md
   - docs/provider-linking.md

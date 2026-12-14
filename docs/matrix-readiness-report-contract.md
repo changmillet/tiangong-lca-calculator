@@ -32,8 +32,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. Documented the opt-in request, sparse archive, evidence, acceptance and numerical limits."
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. The numerical input excludes purely administrative Process references. Existing matrix report and optional diagnostic formats are unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

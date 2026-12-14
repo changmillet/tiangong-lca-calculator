@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. 区分离线权重比较与已采用的供应组合。保留地理和原始年量证据。"
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. 仅行政引用的过程不参与数值供给。已核对原有地域及年量规则。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

@@ -63,6 +63,10 @@ const VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R4: &str =
 // readers are available. Older recorded requests remain executable unchanged.
 const VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R5: &str =
     "scope-closure-validator-scanner.v1+cutoff-readiness-r5";
+// R6 is selected by Database only after the numerical-axis and readiness rollout.
+// Older recorded requests, including completed historical scans, retain their identity.
+const VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R6: &str =
+    "scope-closure-validator-scanner.v1+cutoff-readiness-r6";
 pub const TIDAS_BATCH_PROTOCOL: &str = tidas_cli::TIDAS_BATCH_PROTOCOL;
 pub const TIDAS_BATCH_PROFILE: &str = tidas_cli::TIDAS_BATCH_PROFILE;
 pub const REFERENCE_EDGE_SCHEMA_VERSION: &str = "tidas.reference-edge.v1";
@@ -104,6 +108,7 @@ fn validate_validator_scanner_fingerprint(fingerprint: &str) -> anyhow::Result<(
         || fingerprint == VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R3
         || fingerprint == VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R4
         || fingerprint == VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R5
+        || fingerprint == VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R6
     {
         return Ok(());
     }
@@ -748,6 +753,8 @@ pub struct ScopeClosureScan {
     pub omitted_version_resolutions: Vec<Value>,
     pub issues: Vec<ClosureIssue>,
     pub frontier: Vec<ExactDatasetIdentity>,
+    /// Successfully read Processes admitted by an exact numerical root or provider path.
+    /// Administrative reachability alone does not grant numerical membership.
     pub provider_universe: Vec<ExactDatasetIdentity>,
     #[serde(skip)]
     reference_graph: CompactReferenceGraph,
@@ -2117,7 +2124,6 @@ async fn collect_scope_closure<P: ScopeClosureProvider>(
             &roots,
             complete,
             documents,
-            scheduled,
         )
     })
     .await??;
@@ -2140,6 +2146,50 @@ async fn collect_scope_closure<P: ScopeClosureProvider>(
         "scope closure graph finalization completed"
     );
     Ok(scan)
+}
+
+/// Administrative references remain in the validation graph. Only exact numerical roots
+/// and provider edges reachable from numerical processes may admit a Process to the axis.
+/// Computing after traversal makes dual-role admission independent of fetch order.
+fn numerical_process_universe(
+    roots: &[ExactDatasetIdentity],
+    references: &[ResolvedReference],
+    documents: &ClosureDocumentSpool,
+) -> Vec<ExactDatasetIdentity> {
+    let mut outgoing = BTreeMap::<&ExactDatasetIdentity, Vec<&ExactDatasetIdentity>>::new();
+    for edge in references {
+        if edge.source.category == DatasetCategory::Processes
+            && edge.target.category == DatasetCategory::Processes
+            && edge.reference_role == SourceReferenceRole::ProviderProcess.as_str()
+        {
+            outgoing.entry(&edge.source).or_default().push(&edge.target);
+        }
+    }
+    let mut numerical = roots
+        .iter()
+        .filter(|root| root.category == DatasetCategory::Processes)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut queue = numerical.iter().cloned().collect::<VecDeque<_>>();
+    while let Some(source) = queue.pop_front() {
+        if let Some(targets) = outgoing.get(&source) {
+            for &target in targets {
+                if numerical.insert(target.clone()) {
+                    queue.push_back(target.clone());
+                }
+            }
+        }
+    }
+    let available = documents
+        .records()
+        .iter()
+        .filter(|record| record.identity.category == DatasetCategory::Processes)
+        .map(|record| &record.identity)
+        .collect::<BTreeSet<_>>();
+    numerical
+        .into_iter()
+        .filter(|identity| available.contains(identity))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2165,7 +2215,6 @@ fn finalize_scope_closure_scan(
     roots: &[ExactDatasetIdentity],
     complete: bool,
     documents: ClosureDocumentSpool,
-    scheduled: BTreeSet<ExactDatasetIdentity>,
 ) -> anyhow::Result<(ScopeClosureScan, ScopeClosureFinalizeMetrics)> {
     let total_started = Instant::now();
 
@@ -2189,6 +2238,7 @@ fn finalize_scope_closure_scan(
     compute_affected_roots_batch(&mut issues, roots, &reference_graph);
     let affected_roots = phase_started.elapsed();
 
+    let provider_universe = numerical_process_universe(roots, &resolved_references, &documents);
     let mut resolved_reference_writer = JsonlValueSpoolWriter::new("resolved-references.jsonl")?;
     for reference in &resolved_references {
         resolved_reference_writer.append(&serde_json::to_value(reference)?)?;
@@ -2209,7 +2259,7 @@ fn finalize_scope_closure_scan(
         omitted_version_resolutions,
         issues,
         frontier: Vec::new(),
-        provider_universe: scheduled.into_iter().collect(),
+        provider_universe,
         reference_graph,
         tidas_issue_event_count: 0,
         issue_relations: None,
@@ -4396,7 +4446,7 @@ fn freeze_discovered_process_axis(
         .collect::<Vec<_>>();
     if !missing_roots.is_empty() {
         return Err(anyhow::anyhow!(
-            "scope closure discovery omitted administrative process roots: {}",
+            "scope closure discovery omitted requested numerical process roots: {}",
             missing_roots.join(",")
         ));
     }
@@ -4806,8 +4856,7 @@ pub async fn execute_scope_closure_job(
     scan.issues
         .sort_by(|left, right| left.issue_key.cmp(&right.issue_key));
 
-    let mut effective_scope =
-        build_effective_scope_manifest(&input.requested_scope, &scan.documents);
+    let mut effective_scope = build_effective_scope_manifest(&input.requested_scope, &scan);
     let mut frozen_process_axis = scope_process_axis(&effective_scope);
     let mut snapshot_blocking_reasons = None::<SnapshotBuilderBlockingReasonsSpool>;
 
@@ -4867,7 +4916,7 @@ pub async fn execute_scope_closure_job(
                     "progressCounters": {
                         "scanned": frozen_process_axis.len(),
                         "total": frozen_process_axis.len(),
-                        "unit": "administrativeProcessRoots"
+                        "unit": "numericalProcessRoots"
                     },
                 })),
             )
@@ -4923,8 +4972,7 @@ pub async fn execute_scope_closure_job(
                     lease_seconds,
                 )
                 .await?;
-                effective_scope =
-                    build_effective_scope_manifest(&final_requested_scope, &scan.documents);
+                effective_scope = build_effective_scope_manifest(&final_requested_scope, &scan);
                 add_process_axis_drift_issue(
                     &mut scan,
                     frozen_process_axis.as_slice(),
@@ -5908,19 +5956,22 @@ fn issue_rpc_projection(issue: &ClosureIssue) -> Value {
 
 fn build_effective_scope_manifest(
     requested: &RequestedScopeManifest,
-    documents: &ClosureDocumentSpool,
+    scan: &ScopeClosureScan,
 ) -> RequestedScopeManifest {
     let mut effective = requested.clone();
-    effective.processes = documents
+    let numerical = scan.provider_universe.iter().collect::<BTreeSet<_>>();
+    effective.processes = scan
+        .documents
         .records()
         .iter()
-        .filter(|record| record.identity.category == DatasetCategory::Processes)
+        .filter(|record| numerical.contains(&record.identity))
         .map(|record| RequestedIdentity {
             id: record.identity.id,
             version: record.identity.version.clone(),
         })
         .collect();
-    effective.lcia_methods = documents
+    effective.lcia_methods = scan
+        .documents
         .records()
         .iter()
         .filter(|record| record.identity.category == DatasetCategory::Lciamethods)
@@ -10365,10 +10416,17 @@ mod tests {
             VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R3,
             VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R4,
             "scope-closure-validator-scanner.v1+cutoff-readiness-r5",
+            VALIDATOR_SCANNER_FINGERPRINT_CUTOFF_READINESS_R6,
         ] {
             assert!(validate_validator_scanner_fingerprint(fingerprint).is_ok());
         }
 
+        assert!(
+            validate_validator_scanner_fingerprint(
+                "scope-closure-validator-scanner.v1+cutoff-readiness-r7"
+            )
+            .is_err()
+        );
         let unsupported = "scope-closure-validator-scanner.v1+unknown-r2";
         let error = validate_validator_scanner_fingerprint(unsupported).unwrap_err();
         assert_eq!(
@@ -11403,7 +11461,10 @@ mod tests {
         assert!(scan.complete);
         assert_eq!(scan.issues, [] as [crate::scope_closure::ClosureIssue; 0]);
         assert_eq!(scan.roots, vec![current]);
-        assert!(scan.provider_universe.contains(&preceding));
+        assert!(!scan.provider_universe.contains(&preceding));
+        assert_eq!(scan.documents.len(), 2);
+        let effective = build_effective_scope_manifest(&manifest(scan.roots.clone()), &scan);
+        assert_eq!(effective.processes.len(), 1);
         let mut roles = Vec::new();
         scan.resolved_references
             .visit(|reference| {
@@ -11412,6 +11473,211 @@ mod tests {
             })
             .unwrap();
         assert_eq!(roles, vec!["lineage"]);
+    }
+
+    #[tokio::test]
+    async fn administrative_composition_preserves_documents_without_expanding_process_axis() {
+        let root = identity(
+            DatasetCategory::Processes,
+            "71717171-7171-4171-8171-717171717171",
+        );
+        let included = identity(
+            DatasetCategory::Processes,
+            "72727272-7272-4272-8272-727272727272",
+        );
+        for path in ["referenceToIncludedProcesses", "referenceToIncludedProcess"] {
+            let provider = FakeProvider {
+                documents: [
+                    ClosureDocument { identity: root.clone(), payload: json!({"processDataSet":{
+                        "processInformation":{"technology":{path:reference("process", included.id, Some(&included.version))}}
+                    }}) },
+                    ClosureDocument { identity: included.clone(), payload: json!({}) },
+                ].into_iter().map(|d| (d.identity.clone(), d)).collect(),
+                ..FakeProvider::default()
+            };
+            let requested = manifest(vec![root.clone()]);
+            let scan = collect_scope_closure(&provider, &requested).await.unwrap();
+            assert!(scan.complete);
+            assert_eq!(scan.issues, [] as [crate::scope_closure::ClosureIssue; 0]);
+            assert_eq!(scan.documents.len(), 2);
+            assert_eq!(scan.provider_universe, vec![root.clone()]);
+            let effective = build_effective_scope_manifest(&requested, &scan);
+            assert_eq!(
+                scope_process_axis(&effective),
+                scope_process_axis(&requested)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn administrative_only_provider_descendants_do_not_expand_the_axis_but_dual_roles_do() {
+        let root = identity(
+            DatasetCategory::Processes,
+            "73737373-7373-4373-8373-737373737373",
+        );
+        let admin = identity(
+            DatasetCategory::Processes,
+            "74747474-7474-4474-8474-747474747474",
+        );
+        let bridge = identity(
+            DatasetCategory::Processes,
+            "75757575-7575-4575-8575-757575757575",
+        );
+        let descendant = identity(
+            DatasetCategory::Processes,
+            "76767676-7676-4676-8676-767676767676",
+        );
+        for (explicit_admin, independent_provider) in [(false, false), (true, false), (false, true)]
+        {
+            let mut root_payload = json!({"processDataSet":{"administrativeInformation":{
+                "publicationAndOwnership":{"common:referenceToPrecedingDataSetVersion":
+                    reference("process", admin.id, Some(&admin.version))}
+            }}});
+            if independent_provider {
+                root_payload["provider"] = json!({"referenceProcess":reference("process", bridge.id, Some(&bridge.version))});
+            }
+            let provider = FakeProvider {
+                documents: [
+                    ClosureDocument { identity: root.clone(), payload: root_payload },
+                    ClosureDocument { identity: admin.clone(), payload: json!({"provider":{"referenceProcess":reference("process", descendant.id, Some(&descendant.version))}}) },
+                    ClosureDocument { identity: bridge.clone(), payload: json!({"provider":{"referenceProcess":reference("process", admin.id, Some(&admin.version))}}) },
+                    ClosureDocument { identity: descendant.clone(), payload: json!({}) },
+                ].into_iter().map(|d| (d.identity.clone(), d)).collect(),
+                reverse_fetch: true,
+                ..FakeProvider::default()
+            };
+            let mut roots = vec![root.clone()];
+            if explicit_admin {
+                roots.push(admin.clone());
+            }
+            let mut requested = manifest(roots);
+            requested.link_policy.provider_universe_policy =
+                "eligible_transitive_expansion-v1".to_owned();
+            let scan = collect_scope_closure(&provider, &requested).await.unwrap();
+            assert!(scan.complete && scan.issues.is_empty());
+            assert_eq!(
+                scan.documents.len(),
+                if independent_provider { 4 } else { 3 }
+            );
+            let mut expected = vec![root.clone()];
+            if explicit_admin || independent_provider {
+                expected.extend([admin.clone(), descendant.clone()]);
+            }
+            if independent_provider {
+                expected.push(bridge.clone());
+            }
+            expected.sort();
+            assert_eq!(scan.provider_universe, expected);
+            let effective = build_effective_scope_manifest(&requested, &scan);
+            let axis = scope_process_axis(&effective);
+            let discovered = axis
+                .iter()
+                .map(|p| ScopeClosureDiscoveredProcess {
+                    id: p.process_id,
+                    version: p.process_version.clone(),
+                })
+                .collect::<Vec<_>>();
+            let frozen = freeze_discovered_process_axis(&requested, &discovered).unwrap();
+            let mut rescan = collect_scope_closure(&provider, &frozen).await.unwrap();
+            let rescanned_scope = build_effective_scope_manifest(&frozen, &rescan);
+            add_process_axis_drift_issue(&mut rescan, &axis, &rescanned_scope).unwrap();
+            assert!(
+                rescan.issues.is_empty(),
+                "administrative rescan must not inflate numerical scope"
+            );
+            assert_eq!(scope_process_axis(&rescanned_scope), axis);
+            assert_eq!(rescan.documents.len(), scan.documents.len());
+        }
+    }
+
+    #[tokio::test]
+    async fn administrative_missing_exact_identity_still_blocks_the_certificate() {
+        let root = identity(
+            DatasetCategory::Processes,
+            "77777777-7777-4777-8777-777777777777",
+        );
+        let old = identity(
+            DatasetCategory::Processes,
+            "78787878-7878-4878-8878-787878787878",
+        );
+        let provider = FakeProvider {
+            documents: [ClosureDocument {identity:root.clone(), payload:json!({"processDataSet":{
+                "processInformation":{"technology":{"referenceToIncludedProcesses":reference("process", old.id, Some(&old.version))}}
+            }})}].into_iter().map(|d| (d.identity.clone(),d)).collect(),
+            ..FakeProvider::default()
+        };
+        let scan = collect_scope_closure(&provider, &manifest(vec![root.clone()]))
+            .await
+            .unwrap();
+        assert_eq!(scan.provider_universe, vec![root]);
+        assert!(!closure_scan_allows_numerical_snapshot(&scan));
+        assert!(
+            scan.issues
+                .iter()
+                .any(|issue| issue.issue_code == "reference_exact_version_missing")
+        );
+    }
+
+    #[tokio::test]
+    async fn administrative_provider_edges_keep_scope_policy_and_missing_targets_never_count_as_available()
+     {
+        let root = identity(
+            DatasetCategory::Processes,
+            "79797979-7979-4979-8979-797979797979",
+        );
+        let admin = identity(
+            DatasetCategory::Processes,
+            "80808080-8080-4080-8080-808080808080",
+        );
+        let missing = identity(
+            DatasetCategory::Processes,
+            "81818181-8181-4181-8181-818181818181",
+        );
+        for via_admin in [false, true] {
+            for policy in ["scope_only", "eligible_transitive_expansion-v1"] {
+                let direct = json!({"provider":{"referenceProcess":reference("process",missing.id,Some(&missing.version))}});
+                let root_payload = if via_admin {
+                    json!({"processDataSet":{"processInformation":{
+                        "technology":{"referenceToIncludedProcesses":reference("process",admin.id,Some(&admin.version))}
+                    }}})
+                } else {
+                    direct.clone()
+                };
+                let provider = FakeProvider {
+                    documents: [
+                        ClosureDocument {
+                            identity: root.clone(),
+                            payload: root_payload,
+                        },
+                        ClosureDocument {
+                            identity: admin.clone(),
+                            payload: direct,
+                        },
+                    ]
+                    .into_iter()
+                    .map(|d| (d.identity.clone(), d))
+                    .collect(),
+                    ..FakeProvider::default()
+                };
+                let mut requested = manifest(vec![root.clone()]);
+                requested.link_policy.provider_universe_policy = policy.to_owned();
+                let scan = collect_scope_closure(&provider, &requested).await.unwrap();
+                assert_eq!(scan.provider_universe, vec![root.clone()]);
+                assert_eq!(scan.documents.len(), if via_admin { 2 } else { 1 });
+                assert!(!closure_scan_allows_numerical_snapshot(&scan));
+                let expected = if policy == "scope_only" {
+                    "provider_outside_scope_universe"
+                } else {
+                    "reference_exact_version_missing"
+                };
+                assert!(scan.issues.iter().any(|issue| issue.issue_code == expected));
+                let effective = build_effective_scope_manifest(&requested, &scan);
+                assert_eq!(
+                    scope_process_axis(&effective),
+                    scope_process_axis(&requested)
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -16573,7 +16839,6 @@ mod tests {
             &[],
             true,
             ClosureDocumentSpool::empty().unwrap(),
-            BTreeSet::new(),
         )
         .unwrap();
 

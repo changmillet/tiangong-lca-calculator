@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: "2026-12-15"
-lastReviewedCommit: "bb8aec4d2e915d799f66030e6b442b9f3475551d"
-lastReviewedNote: "Worker #397. Route core productivity, provider and offline preflight changes to the relevant contracts."
+lastReviewedCommit: "76bdef0b7b465bfd0a76dd60b70e68489b6f1854"
+lastReviewedNote: "Worker #385. The existing runtime, provider and closure routing covers the numerical Process filter and compiler tests."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.

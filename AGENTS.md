@@ -45,8 +45,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. Verified repository boundaries and local gates for an optional immutable diagnostic."
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. Checked the scope-closure ownership and release boundary. Settings and rollout remain separate."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md

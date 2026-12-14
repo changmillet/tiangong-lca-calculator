@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. Documented diagnostic tier selection and evidence checks. Frozen provider choices and calculation identity stay unchanged."
+lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
+lastReviewedNote: "Worker #385. Clarified numerical eligibility before provider selection. Existing weights and ordering remain unchanged."
 related:
   - docs/provider-linking.md
   - docs/rfc-explicit-provider-and-multi-output.md
