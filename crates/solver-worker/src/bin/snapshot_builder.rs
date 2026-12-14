@@ -14580,6 +14580,156 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn administrative_history_outside_frozen_axis_cannot_dilute_or_inject_the_matrix() {
+        let process_id = Uuid::from_u128(0x38501);
+        let flow_id = Uuid::from_u128(0x38502);
+        let roots = [RequestRootProcess::new(process_id, "01.00.001")];
+        let frozen = frozen_scope_closure_snapshot("scope_only", "cutoff", "discovery");
+        let axis = scope_closure_candidate_process_axis(Some(&frozen), &roots).unwrap();
+        for role in ["lineage", "composition"] {
+            let make = |version: &str, input| {
+                let mut row = test_process_row(
+                    process_id,
+                    "synthetic",
+                    "0",
+                    &[
+                        test_exchange_json("0", "Output", flow_id, "01.00.000", 1.0),
+                        test_exchange_json("1", "Input", flow_id, "01.00.000", input),
+                    ],
+                );
+                row.version = version.to_owned();
+                row
+            };
+            let predecessor = make("01.00.000", 1.5);
+            let mut current = make("01.00.001", 0.2);
+            let reference = json!({"@type":"process data set", "@refObjectId":process_id,"@version":"01.00.000"});
+            if role == "lineage" {
+                current.json["processDataSet"]["administrativeInformation"] = json!({
+                    "publicationAndOwnership":{"common:referenceToPrecedingDataSetVersion":reference}
+                });
+            } else {
+                current.json["processDataSet"]["processInformation"]["technology"] = json!({
+                    "referenceToIncludedProcesses":reference
+                });
+            }
+            let sources = super::provider_impact::FrozenSources::from_flows_and_methods(
+                vec![test_flow_row(flow_id, "01.00.000", "Product flow")],
+                &[],
+            );
+            let all = vec![predecessor, current];
+            // This exact-axis predicate is the one used by the frozen manifest query.
+            let numerical = all
+                .iter()
+                .filter(|row| axis.contains(&(row.id, row.version.clone())))
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(numerical.len(), 1);
+            let selection = resolve_process_selection(
+                numerical,
+                false,
+                &[100],
+                None,
+                &roots,
+                ProviderRule::SplitByProcessVolume,
+                0,
+                None,
+            )
+            .unwrap();
+            assert_eq!(selection.processes.len(), 1);
+            assert_eq!(selection.processes[0].version, "01.00.001");
+            for (rows, expected_provider_count) in [(selection.processes, 1), (all, 2)] {
+                let compiled = super::compile_scope_graph_from_source(
+                    super::SnapshotSourceReader::Frozen(&sources),
+                    rows,
+                    None,
+                    None,
+                    ProviderRule::SplitByProcessVolume,
+                    NormalizationMode::Strict,
+                    AllocationMode::Strict,
+                    &[],
+                    &super::ProviderLineageIndex::default(),
+                    super::ArtifactPurpose::CalculationBundle,
+                )
+                .await
+                .unwrap();
+                assert_eq!(compiled.graph.processes.len(), expected_provider_count);
+                for decision in &compiled.graph.provider_decisions {
+                    assert_eq!(
+                        usize::try_from(decision.matched_provider_count).unwrap(),
+                        expected_provider_count
+                    );
+                    let expected_share: f64 = if expected_provider_count == 1 {
+                        1.0
+                    } else {
+                        0.5
+                    };
+                    assert!(
+                        decision
+                            .allocations
+                            .iter()
+                            .all(|a| a.weight.to_bits() == expected_share.to_bits())
+                    );
+                }
+                let mut config = test_snapshot_build_config("tidas-reference-allocation-v5");
+                config.technosphere_boundary_policy = "cutoff".to_owned();
+                let built = super::assemble_sparse_payload_with_selection(
+                    Uuid::from_u128(0x38503),
+                    &MethodSelection {
+                        has_lcia: false,
+                        method_id: None,
+                        method_version: None,
+                        method_count: 0,
+                        factor_count: 0,
+                        source_evidence: None,
+                        rows: Vec::new(),
+                        static_bundle: None,
+                    },
+                    &config,
+                    &compiled.graph,
+                    0.999_999,
+                    1e-12,
+                    false,
+                    &[],
+                    &compiled.lcia_exchange_observations,
+                    false,
+                    &compiled.active_lcia_factors,
+                    solver_worker::readiness::MatrixReadinessPolicy {
+                        run_factorization: false,
+                        require_lcia_factors: false,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                if expected_provider_count == 1 {
+                    assert_eq!(built.data.process_count, 1);
+                    assert_eq!(built.data.technosphere_entries.len(), 1);
+                    assert_eq!(built.data.technosphere_entries[0].value, 0.2);
+                    assert_eq!(compiled.graph.processes[0].process_version, "01.00.001");
+                } else {
+                    // Control: admitting the administrative predecessor both adds its inventory
+                    // and halves current supply; this is exactly what the axis guard prevents.
+                    assert_eq!(built.data.process_count, 2);
+                    assert_eq!(built.data.technosphere_entries.len(), 4);
+                    assert!(
+                        built
+                            .data
+                            .technosphere_entries
+                            .iter()
+                            .any(|e| e.value.to_bits() == 0.75_f64.to_bits())
+                    );
+                    assert!(
+                        built
+                            .data
+                            .technosphere_entries
+                            .iter()
+                            .any(|e| e.value.to_bits() == 0.1_f64.to_bits())
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn eligible_transitive_frozen_universe_allows_multi_hop_cycle_discovery() {
         let root_id = Uuid::new_v4();
