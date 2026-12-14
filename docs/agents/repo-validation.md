@@ -41,9 +41,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-13
-lastReviewedCommit: 49d0b880041d0487683efa71f85a7fcec825bb51
-lastReviewedNote: "Worker #422 added isolated PostgreSQL cases for retained results, concurrency and storage failure."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Added v1 and v2 parity, drift rejection and an opt-in large historical family check."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -868,5 +868,7 @@ triggered four-host native build/package/numerical qualification workflow; it
 retains evidence and does not publish runtime releases. Its explicit public cache
 source is checked by the existing Worker cache contract. A workflow definition or
 successful compilation does not substitute for a completed native run.
+
+For frozen provider-impact transport, the CLI test compares the full lineage and both native phases across v1 and v2. It also checks repeatability, changed digests, section counts, truncation, trailing data and exclusive publication. Run `cargo test -p solver-worker --test provider_impact_cli -- --include-ignored` to include eleven earlier revisions with more than 64 MiB of synthetic source data. Verify all revisions remain in the membership and an unframed input of the same size fails. For scale testing, record the number of effective Processes, exchanges and overlays separately from input and report sizes, peak memory and time. Replay the same input against the same executable and compare the complete report bytes. Keep synthetic results separate from deployed runtime and live census qualification.
 
 The public provider-impact command regression supplies invalid online parser values and a one-byte online source-closure budget while requiring successful byte-identical offline reports. A separate online invocation must still reject an invalid environment-backed setting. These subprocess checks preserve the online configuration contract and catch environment-sensitive frozen execution.

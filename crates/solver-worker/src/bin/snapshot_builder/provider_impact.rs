@@ -26,6 +26,9 @@ use super::{
 };
 use sha2::Digest;
 
+#[path = "provider_impact_frames.rs"]
+mod frames;
+
 const INPUT_SCHEMA: &str = "worker.provider-impact.input.v1";
 const REPORT_SCHEMA: &str = "worker.provider-impact.report.v1";
 const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
@@ -466,7 +469,18 @@ fn native_policy() -> Value {
 fn validate_input(value: Value, worker_sha256: &str) -> anyhow::Result<Input> {
     let baseline_hash =
         stable_json_sha256(value.get("baseline").context("missing frozen baseline")?)?;
-    let input: Input = serde_json::from_value(value)?;
+    validate_contract(
+        serde_json::from_value(value)?,
+        worker_sha256,
+        &baseline_hash,
+    )
+}
+
+fn validate_contract(
+    input: Input,
+    worker_sha256: &str,
+    baseline_hash: &str,
+) -> anyhow::Result<Input> {
     ensure!(
         input.schema_version == INPUT_SCHEMA && input.mode == "matrix_only",
         "unsupported provider-impact contract or mode"
@@ -496,18 +510,18 @@ fn validate_input(value: Value, worker_sha256: &str) -> anyhow::Result<Input> {
     Ok(input)
 }
 
-fn prepare_sources(baseline: &Baseline) -> anyhow::Result<FrozenSources> {
+fn prepare_sources(baseline: &mut Baseline) -> anyhow::Result<FrozenSources> {
     let mut sources = FrozenSources {
         documents: BTreeMap::new(),
         omitted_flows: BTreeMap::new(),
         reads: Cell::new(0),
     };
-    for document in &baseline.documents {
+    for document in std::mem::take(&mut baseline.documents) {
         document.validate(baseline.actor_user_id)?;
         ensure!(
             sources
                 .documents
-                .insert(document.identity.clone(), document.clone())
+                .insert(document.identity.clone(), document)
                 .is_none(),
             "duplicate frozen typed identity"
         );
@@ -581,8 +595,7 @@ fn prepare_sources(baseline: &Baseline) -> anyhow::Result<FrozenSources> {
     Ok(sources)
 }
 
-fn apply_overlays(input: &Input, before: &FrozenSources) -> anyhow::Result<FrozenSources> {
-    let mut after = before.clone();
+fn apply_overlays(input: &Input, mut after: FrozenSources) -> anyhow::Result<FrozenSources> {
     let mut changed = BTreeSet::new();
     for overlay in &input.overlays {
         ensure!(
@@ -726,7 +739,54 @@ struct Phase {
     report: Value,
 }
 
-async fn evaluate_phase(baseline: &Baseline, sources: &FrozenSources) -> anyhow::Result<Phase> {
+/// Keep both transports on one field inventory. V2 streams through borrowed
+/// compiler output instead of copying two complete graphs into a JSON tree.
+struct PhaseView<'a> {
+    built: &'a super::BuildOutput,
+    scope: &'a super::ResolvedRequestScopeSummary,
+    reads: u64,
+}
+
+impl Serialize for PhaseView<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut report = serializer.serialize_map(Some(12))?;
+        let built = self.built;
+        let graph = &built.compiled_graph;
+        report.serialize_entry("effective_processes", &graph.processes)?;
+        report.serialize_entry("flow_axis", &graph.flows)?;
+        report.serialize_entry("request_root_closure", self.scope)?;
+        report.serialize_entry("provider_decisions", &graph.provider_decisions)?;
+        report.serialize_entry("reference_ports", &graph.reference_ports)?;
+        report.serialize_entry("balance_resolutions", &graph.balance_resolutions)?;
+        report.serialize_entry("unresolved_balances", &graph.unresolved_balances)?;
+        report.serialize_entry("release_evidence", &graph.release_evidence)?;
+        report.serialize_entry("matrix", &built.data)?;
+        report.serialize_entry("coverage", &built.coverage)?;
+        report.serialize_entry(
+            "readiness",
+            &json!({
+                "provider_closure": built.readiness.metrics.provider_closure,
+                "graph_readiness": built.readiness.metrics.graph_readiness,
+                "compute_stability": built.readiness.metrics.compute_stability,
+                "findings": built.readiness.findings, "blockers": built.readiness.blockers
+            }),
+        )?;
+        report.serialize_entry("operation_counts",&json!({
+            "matrix_assemblies":1,
+            "factorizations":usize::from(built.readiness.metrics.compute_stability.factorization_checked),
+            "unit_solves":built.readiness.metrics.compute_stability.sampled_unit_solves,
+            "frozen_read_requests":self.reads
+        }))?;
+        report.end()
+    }
+}
+
+async fn evaluate_phase(
+    baseline: &Baseline,
+    sources: &FrozenSources,
+    payload: Option<&mut frames::Payload>,
+) -> anyhow::Result<Phase> {
     let mut processes = baseline
         .effective_processes
         .iter()
@@ -788,6 +848,8 @@ async fn evaluate_phase(baseline: &Baseline, sources: &FrozenSources) -> anyhow:
         ArtifactPurpose::CalculationBundle,
     )
     .await?;
+    drop(flow_meta);
+    drop(spaces);
     let method = MethodSelection {
         has_lcia: false,
         method_id: None,
@@ -818,6 +880,7 @@ async fn evaluate_phase(baseline: &Baseline, sources: &FrozenSources) -> anyhow:
             ..MatrixReadinessPolicy::default()
         },
     )?;
+    drop(compiled);
     ensure!(
         !built
             .readiness
@@ -861,22 +924,25 @@ async fn evaluate_phase(baseline: &Baseline, sources: &FrozenSources) -> anyhow:
             "native source evidence diverges from input body"
         );
     }
-    let report = json!({
-        "effective_processes": built.compiled_graph.processes, "flow_axis": built.compiled_graph.flows,
-        "request_root_closure": closure.scope_summary,
-        "provider_decisions": built.compiled_graph.provider_decisions,
-        "reference_ports": built.compiled_graph.reference_ports,
-        "balance_resolutions": built.compiled_graph.balance_resolutions,
-        "unresolved_balances": built.compiled_graph.unresolved_balances,
-        "release_evidence": evidence,
-        "matrix": built.data, "coverage": built.coverage,
-        "readiness": { "provider_closure": built.readiness.metrics.provider_closure,
-            "graph_readiness": built.readiness.metrics.graph_readiness,
-            "compute_stability": built.readiness.metrics.compute_stability,
-            "findings": built.readiness.findings, "blockers": built.readiness.blockers },
-        "operation_counts": {"matrix_assemblies": 1, "factorizations": usize::from(built.readiness.metrics.compute_stability.factorization_checked),
-            "unit_solves": built.readiness.metrics.compute_stability.sampled_unit_solves, "frozen_read_requests": sources.reads.get()}
-    });
+    let view = PhaseView {
+        built: &built,
+        scope: &closure.scope_summary,
+        reads: sources.reads.get(),
+    };
+    let report = if let Some(writer) = payload {
+        writer.line(&view)?;
+        json!({"blocker_count":built.readiness.blockers.len(),
+        "unresolved_balance_count":built.compiled_graph.unresolved_balances.len()})
+    } else {
+        serde_json::to_value(view)?
+    };
+    // Overlay consumption needs the exact identities and verified hashes only.
+    // The complete source bodies are already present in the emitted phase.
+    if let Some(evidence) = built.compiled_graph.release_evidence.as_mut() {
+        for dataset in &mut evidence.source_datasets {
+            dataset.document = Value::Null;
+        }
+    }
     Ok(Phase {
         graph: built.compiled_graph,
         report,
@@ -948,12 +1014,37 @@ fn affected_processes(
         .collect()
 }
 
+#[cfg(test)]
 async fn evaluate(value: Value, input_sha256: &str, worker_sha256: &str) -> anyhow::Result<Value> {
-    let input = validate_input(value, worker_sha256)?;
-    let before_sources = prepare_sources(&input.baseline)?;
-    let after_sources = apply_overlays(&input, &before_sources)?;
-    let before = evaluate_phase(&input.baseline, &before_sources).await?;
-    let after = evaluate_phase(&input.baseline, &after_sources).await?;
+    evaluate_input(
+        validate_input(value, worker_sha256)?,
+        input_sha256,
+        worker_sha256,
+        None,
+    )
+    .await
+}
+
+async fn evaluate_input(
+    mut input: Input,
+    input_sha256: &str,
+    worker_sha256: &str,
+    mut payload: Option<&mut frames::Payload>,
+) -> anyhow::Result<Value> {
+    let membership = input
+        .baseline
+        .documents
+        .iter()
+        .map(|r| json!({"identity": r.identity, "document_sha256": r.document_sha256}))
+        .collect::<Vec<_>>();
+    if let Some(body) = payload.as_mut() {
+        body.line(&input.baseline.models)?;
+    }
+    let before_sources = prepare_sources(&mut input.baseline)?;
+    let before = evaluate_phase(&input.baseline, &before_sources, payload.as_deref_mut()).await?;
+    let after_sources = apply_overlays(&input, before_sources)?;
+    let after = evaluate_phase(&input.baseline, &after_sources, payload.as_deref_mut()).await?;
+    drop(after_sources);
     for overlay in &input.overlays {
         for (phase, expected) in [
             (&before, &overlay.before_sha256),
@@ -1002,13 +1093,20 @@ async fn evaluate(value: Value, input_sha256: &str, worker_sha256: &str) -> anyh
         "selection_context": {"actor_user_id": input.baseline.actor_user_id,
             "scope_manifest": input.baseline.scope_manifest, "effective_processes": input.baseline.effective_processes,
             "request_roots": input.baseline.request_roots, "omitted_flow_resolutions": input.baseline.omitted_flow_resolutions},
-        "input_membership": input.baseline.documents.iter().map(|r| json!({"identity": r.identity, "document_sha256": r.document_sha256})).collect::<Vec<_>>(),
-        "lineage_evidence": input.baseline.models,
+        "input_membership": membership,
         "overlays": input.overlays.iter().map(|o| json!({"identity": o.identity, "before_sha256": o.before_sha256, "candidate_sha256": o.candidate_sha256})).collect::<Vec<_>>(),
         "affected_processes": affected, "affected_models": affected_models,
         "before": before.report, "after": after.report,
         "operation_counts": {"matrix_assemblies": 2, "factorizations": 0, "unit_solves": 0, "database_queries": 0, "queue_writes": 0, "object_store_operations": 0}
     });
+    if let Some(writer) = payload {
+        let (len, digest) = writer.binding()?;
+        report["schema_version"] = json!(frames::REPORT_SCHEMA);
+        report["payload_bytes"] = json!(len);
+        report["payload_sha256"] = json!(digest);
+    } else {
+        report["lineage_evidence"] = serde_json::to_value(input.baseline.models)?;
+    }
     let hash = stable_json_sha256(&report)?;
     report["report_sha256"] = Value::String(hash);
     Ok(report)
@@ -1029,37 +1127,18 @@ fn file_sha256(path: &Path) -> anyhow::Result<String> {
 }
 
 pub(super) async fn run(input: &Path, expected_sha256: &str, output: &Path) -> anyhow::Result<()> {
-    let mut bytes = Vec::new();
-    fs::File::open(input)?
-        .take(MAX_INPUT_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        u64::try_from(bytes.len())? <= MAX_INPUT_BYTES,
-        "provider-impact input exceeds 64 MiB"
-    );
-    let input_sha256 = sha256_bytes(&bytes);
-    ensure!(
-        input_sha256 == expected_sha256,
-        "provider-impact input file hash drift"
-    );
-    let worker_sha256 = file_sha256(&std::env::current_exe()?)?;
-    let report = evaluate(
-        serde_json::from_slice(&bytes)?,
-        &input_sha256,
-        &worker_sha256,
-    )
-    .await?;
-    let bytes = canonical_json_bytes(&report)?;
-    ensure!(
-        bytes.len() <= MAX_REPORT_BYTES,
-        "provider-impact report exceeds 128 MiB"
-    );
-    let parent = output
-        .parent()
-        .context("report requires an output directory")?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::Write::write_all(&mut temp, &bytes)?;
-    temp.persist_noclobber(output).map_err(|e| e.error)?;
+    let (parsed, worker_sha256, framed) = frames::load(input, expected_sha256)?;
+    let mut body = if framed {
+        Some(frames::Payload::new(
+            output
+                .parent()
+                .context("report requires an output directory")?,
+        )?)
+    } else {
+        None
+    };
+    let report = evaluate_input(parsed, expected_sha256, &worker_sha256, body.as_mut()).await?;
+    frames::publish(output, &canonical_json_bytes(&report)?, body)?;
     println!(
         "[provider_impact] status=diagnostic_complete scope=supplied_finite_universe online_census_verified=false report_sha256={}",
         report["report_sha256"].as_str().unwrap_or_default()

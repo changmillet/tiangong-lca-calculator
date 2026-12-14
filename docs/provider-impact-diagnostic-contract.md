@@ -17,9 +17,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder/**
   - crates/solver-worker/tests/provider_impact_cli.rs
   - crates/solver-worker/tests/fixtures/provider_impact_v1/**
-lastReviewedAt: "2026-12-13"
-lastReviewedCommit: "3e53d35a72fb32fb94589752b50b6809f63d77a3"
-lastReviewedNote: "Worker #420 reviewed the numerical contract. Frozen provider compilation shares the current sparse policy. Command inputs, routing and report format are unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Documented framed v2 request and report bytes, limits and shared v1 checks."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -149,7 +149,7 @@ serializers produce the same bytes. Raw input and executable hashes use raw file
 bytes. The example fixture carries independently generated golden baseline/body
 hashes verified by the integration test.
 
-Input is at most 64 MiB, with at most 10,000 source documents plus models and at
+V1 input is at most 64 MiB, with at most 10,000 source documents plus models and at
 most 10,000 overlays. Native closure retains its existing frontier/reference
 bounds. Output is capped at 128 MiB and never silently truncated. These are local
 admission bounds, not a production capacity qualification. Immutable input
@@ -201,3 +201,28 @@ online census, authorized acquisition, CLI/Foundry public integration, scientifi
 rules, numerical qualification and runtime/native retest remain separate evidence
 and acceptance conditions. There is no HTTP/queue interface, remote writer,
 execution ledger, deployment or release action in this increment.
+
+## Framed transport v2
+
+Use this optional format for large, complete families. The same three arguments select one input and one exclusive output. Only the exact first record `"worker.provider-impact.input.v2"` followed by LF selects v2. File extensions have no effect. No record can direct Worker to another file. The argv hash still covers **every byte** of the original request.
+
+### Request records
+
+Write UTF-8 JSON, one record per line. Terminate every record, including the last, with a single LF. CR bytes are invalid. Each record including LF is limited to 8 MiB. The entire file is limited to 512 MiB. The following records appear in order.
+
+1. The literal JSON string marker above, including its quotes.
+2. A header object with exactly `mode`, `expected_worker_sha256`, `baseline_sha256`, `document_count`, `model_count` and `overlay_count`. Mode is `matrix_only`. Counts are nonnegative integers. At least one source document is required. Documents plus models and overlays each have a separate 10,000 item limit.
+3. The v1 baseline object with empty `documents` and `models` arrays and all original metadata and policy.
+4. Exactly `document_count` v1 document objects, one record per document.
+5. Exactly `model_count` v1 model objects, one record per model.
+6. Exactly `overlay_count` v1 full replacements, one record per overlay.
+
+For v2, `baseline_sha256` hashes the original bytes of records in sections 3 through 5 including each LF. A change in whitespace here requires a new binding. Body and overlay hashes follow the existing canonical JSON rule. The same eligibility, exact revision, full membership, lineage, overlay consumption and source closure checks still apply. The reader rejects missing, extra and unterminated records. Native closure has its own independent limits.
+
+### Report records
+
+The output consists of four UTF-8 JSON records ending in LF. The first is a compact canonical `worker.provider-impact.report.v2` summary limited to 8 MiB including LF. It retains the v1 scope, input and runtime identities, membership, selection, overlays, affected lists and operation counts. Each phase in the summary contains `blocker_count` and `unresolved_balance_count` from that exact compilation. The other records, together limited to 2 GiB, contain the full v1 lineage evidence array, the complete before phase and the complete after phase, in that order.
+
+`payload_bytes` and `payload_sha256` cover all bytes after the summary LF through the final LF. `report_sha256` hashes the canonical summary with only that field removed. The reviewed file hash covers all four records, including all separators. Consumers may index the first line after verifying the complete reviewed file and reproducing it byte for byte with the trusted executable. They must retain the complete source and report selection for reuse. A summary alone cannot establish review, authenticated coverage, numerical stability, or permission to edit.
+
+Both phases use the same compiler and evidence fields as v1. The v2 writer streams the payload to a temporary file and publishes the combined report only after validation succeeds. Allow temporary space for both the payload and final report. File bounds do not guarantee a particular working set or completion time.
