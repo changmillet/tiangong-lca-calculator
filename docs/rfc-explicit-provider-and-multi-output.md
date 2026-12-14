@@ -22,8 +22,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/tidas_process_semantics.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Verified independent explicit roots and real provider paths stay eligible."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Signed self-supply evidence does not select different providers or change the allocation policy."
 related:
   - AGENTS.md
   - docs/provider-linking.md

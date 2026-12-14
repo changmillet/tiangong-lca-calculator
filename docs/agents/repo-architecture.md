@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Separated the validation walk and numerical Process universe."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Recorded signed readiness checks before any finite solve is accepted."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -103,6 +103,10 @@ Keep these constraints in mind before editing `crates/solver-core/**` or worker 
 - If a change affects factorization reuse, provider matching, or snapshot payload shape, review worker and persistence paths together.
 - `solve_all_unit` treats Calculation Bundle partitions plus manifest as the complete result. Optional presentation exports are independent explicit jobs and never gate readiness. Its query artifact is a bounded deterministic chunk index, while the retained HDF5 result row is only a compatibility descriptor; neither path may reconstruct a process-by-impact `h_matrix`.
 - The factorization cache accounts retained CSC capacities plus UMFPACK's workload-reported symbolic/numeric object sizes, enforces a hard byte capacity with deterministic LRU eviction, and releases invalidated entries immediately. Pre-factorization admission uses deployment-tuned fill-in headroom and must not be described as input-independent constant memory.
+
+## Signed readiness check
+
+The core factorization validator records signed diagonal facts without changing the general LU solver. Worker `diagonal.rs` aggregates the routed supply diagonal and checks the resulting net diagonal independently of sampling or factorization. Both fresh snapshot coverage and matrix readiness consume the same calculation. Scope Closure receives bounded findings via its existing readiness projection.
 
 ## Offline productivity diagnostic
 

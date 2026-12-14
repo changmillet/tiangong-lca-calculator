@@ -29,8 +29,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: bb8aec4d2e915d799f66030e6b442b9f3475551d
-lastReviewedNote: "Worker #397. Reviewed the separate local matrix diagnostic. The review queue and quality runner retain their current contracts."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. A numerical readiness finding retains the existing informational review boundary. It is not a new workflow gate."
 related:
   - AGENTS.md
   - .docpact/config.yaml

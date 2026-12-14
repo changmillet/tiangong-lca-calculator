@@ -42,8 +42,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. Documented the lineage, dual-role and frozen-source compiler controls."
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. Documented numerical, policy, legacy and private-evidence regressions."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -92,6 +92,10 @@ cargo fmt --all -- --check
 ```
 
 Treat the last two commands as non-negotiable hard gates after code changes.
+
+### Routed self-supply and readiness
+
+Run `cargo test -p solver-core validator`, `cargo test -p solver-worker --lib diagonal` and `cargo test -p solver-worker --bin snapshot_builder`. Compare self-supply of 1.5, 1, a small positive input, a large signed credit and a pre-routing ratio diluted across providers. Exercise cutoff and tolerance boundaries, duplicate triplets, both risk waivers, disabled factorization, missing evidence, private identities and sample truncation. An invertible matrix with a non-positive routed diagonal must not pass readiness. Repeat on the original frozen operator before interpreting any historical difference.
 
 ### Offline productivity and provider diagnostics
 

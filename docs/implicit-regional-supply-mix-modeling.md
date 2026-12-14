@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. 仅行政引用的过程不参与数值供给。已核对原有地域及年量规则。"
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. 供应份额仍按原规则计算。核对分摊前后的自供比例。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

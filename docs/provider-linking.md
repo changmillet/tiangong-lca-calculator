@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 76bdef0b7b465bfd0a76dd60b70e68489b6f1854
-lastReviewedNote: "Worker #385. 核对进入候选集合的前置条件。供应方排序和份额公式不变。"
+lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
+lastReviewedNote: "Worker #386. 保留有符号自环贡献和原始绝对值计数，补充路由后净对角的独立检查。"
 related:
   - docs/provider-linking.en.md
   - docs/rfc-explicit-provider-and-multi-output.md
@@ -99,6 +99,8 @@ A[balancing_process_i, dependent_process] += activity_requirement_i
 closure = c_r + sum(c_i * activity_requirement_i) = 0
 M = I - A
 ```
+
+聚合全部实际路由项后，还须独立检查 `M[i,i] = 1 - A[i,i]` 的符号。净对角值小于或等于 `singular_eps` 时必须阻断。负向自环可使净对角值大于一，达到既有绝对值阈值时按 `signed_self_loop_magnitude` 单独报告。分摊前的自供比例和各供应份额只用于定位原因，不能替代净值。
 
 `self_loop_cutoff` 仅用于诊断对角值风险。保留真实对角项后，求解器根据完整的 `M` 判断可解性。
 
