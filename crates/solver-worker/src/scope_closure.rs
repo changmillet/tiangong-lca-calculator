@@ -4542,13 +4542,59 @@ fn add_process_axis_drift_issue(
     Ok(())
 }
 
+// Bind a sole visible diagonal offender without guessing an identity from an axis
+// index. Multi-entity and redacted findings retain the bounded nested evidence.
+fn diagonal_finding_source(finding: &ReadinessFinding) -> Option<ExactDatasetIdentity> {
+    if !matches!(
+        finding.code.as_str(),
+        "m_non_positive_diagonal"
+            | "singular_risk_medium"
+            | "m_positive_diagonal_near_zero"
+            | "raw_self_ratio_diluted"
+            | "signed_self_loop_magnitude"
+    ) {
+        return None;
+    }
+    let processes = finding.details.get("processes")?;
+    if processes.get("total_count")?.as_i64()? != 1
+        || processes.get("redacted_count")?.as_i64()? != 0
+        || processes.get("truncated_count")?.as_i64()? != 0
+    {
+        return None;
+    }
+    let examples = processes.get("examples")?.as_array()?;
+    let [row] = examples.as_slice() else {
+        return None;
+    };
+    if row.get("identity_evidence_available")?.as_bool() != Some(true) {
+        return None;
+    }
+    let id = row.get("process_id")?.as_str()?.parse().ok()?;
+    let version = row.get("version")?.as_str()?.trim();
+    if version.is_empty() {
+        return None;
+    }
+    Some(ExactDatasetIdentity {
+        category: DatasetCategory::Processes,
+        id,
+        version: version.to_owned(),
+    })
+}
+
 fn merge_medium_singular_risk_warnings(
     scan: &mut ScopeClosureScan,
     readiness: &ScopeClosureSnapshotReadiness,
 ) -> anyhow::Result<()> {
     for finding in readiness.findings.iter().filter(|finding| {
-        finding.code == "singular_risk_medium" && finding.severity == FindingSeverity::Warning
+        matches!(
+            finding.code.as_str(),
+            "singular_risk_medium"
+                | "m_positive_diagonal_near_zero"
+                | "raw_self_ratio_diluted"
+                | "signed_self_loop_magnitude"
+        ) && finding.severity == FindingSeverity::Warning
     }) {
+        let source = diagonal_finding_source(finding);
         let details = json!({
             "readinessSchemaVersion": readiness.schema_version,
             "nextAction": readiness.next_action,
@@ -4564,7 +4610,7 @@ fn merge_medium_singular_risk_warnings(
             severity: "warning".to_owned(),
             blocking: false,
             issue_code: format!("matrix_readiness_{}", finding.code),
-            source: None,
+            source: source.clone(),
             json_path: None,
             reference_role: Some("numerical_snapshot_readiness".to_owned()),
             requested_target_type: None,
@@ -4575,7 +4621,7 @@ fn merge_medium_singular_risk_warnings(
             occurrence_count: 1,
             occurrences: vec![ClosureIssueOccurrence {
                 occurrence_key: format!("matrix_readiness_{}", finding.code),
-                source: None,
+                source: source.clone(),
                 json_path: None,
                 reference_role: Some("numerical_snapshot_readiness".to_owned()),
                 details,
@@ -4594,6 +4640,7 @@ fn merge_matrix_readiness_issues(
     readiness: &ScopeClosureSnapshotReadiness,
 ) -> anyhow::Result<()> {
     for blocker in &readiness.blockers {
+        let source = diagonal_finding_source(blocker);
         let details = json!({
             "readinessSchemaVersion": readiness.schema_version,
             "nextAction": readiness.next_action,
@@ -4609,7 +4656,7 @@ fn merge_matrix_readiness_issues(
             severity: "error".to_owned(),
             blocking: true,
             issue_code: format!("matrix_readiness_{}", blocker.code),
-            source: None,
+            source: source.clone(),
             json_path: None,
             reference_role: Some("numerical_snapshot_readiness".to_owned()),
             requested_target_type: None,
@@ -4620,7 +4667,7 @@ fn merge_matrix_readiness_issues(
             occurrence_count: 1,
             occurrences: vec![ClosureIssueOccurrence {
                 occurrence_key: format!("matrix_readiness_{}", blocker.code),
-                source: None,
+                source: source.clone(),
                 json_path: None,
                 reference_role: Some("numerical_snapshot_readiness".to_owned()),
                 details,
@@ -10469,6 +10516,63 @@ mod tests {
         );
         assert_eq!(scan.issues[0].severity, "warning");
         assert!(!scan.issues[0].blocking);
+    }
+
+    #[test]
+    fn diagonal_blocker_survives_scope_closure_with_exact_visible_source() {
+        let process = id("10460000-0000-4000-8000-000000000386");
+        let finding = ReadinessFinding {
+            code: "m_non_positive_diagonal".to_owned(),
+            severity: FindingSeverity::Blocker,
+            message: "signed diagonal".to_owned(),
+            details: json!({"m_non_positive_diagonal_count":1,"m_min_diagonal":-0.5,
+            "processes":{"total_count":1,"redacted_count":0,"truncated_count":0,"examples":[{
+                "process_id":process,"version":"01.01.000","identity_evidence_available":true,
+                "flow_id":"10460000-0000-4000-8000-000000000387","flow_version":"01.01.000",
+                "a_diag":1.5,"m_diag":-0.5,"exchanges":[{"exchange_internal_id":"2","raw_self_ratio":1.5}]
+            }]}}),
+        };
+        let mut scan = capacity_scan(
+            ClosureDocumentSpool::empty().unwrap(),
+            Vec::new(),
+            CompactReferenceGraph::default(),
+        );
+        let readiness = ScopeClosureSnapshotReadiness {
+            schema_version: "matrix_readiness_report.v2".to_owned(),
+            status: ReadinessStatus::Failed,
+            next_action: "repair_graph_readiness_then_recheck".to_owned(),
+            findings: Vec::new(),
+            blockers: vec![finding],
+        };
+        merge_matrix_readiness_issues(&mut scan, &readiness).unwrap();
+        assert!(!closure_scan_allows_numerical_snapshot(&scan));
+        assert!(scan.issues[0].blocking);
+        let source = scan.issues[0].source.as_ref().unwrap();
+        assert_eq!(source.id, process);
+        assert_eq!(source.version, "01.01.000");
+        assert_eq!(
+            scan.issues[0].occurrences[0].source.as_ref().unwrap().id,
+            process
+        );
+        assert_eq!(
+            scan.issues[0].occurrences[0].details["finding"]["details"]["processes"]["examples"][0]
+                ["m_diag"],
+            -0.5
+        );
+    }
+
+    #[test]
+    fn diagonal_source_bridge_does_not_guess_private_or_legacy_identities() {
+        let finding = ReadinessFinding {
+            code: "m_non_positive_diagonal".to_owned(),
+            severity: FindingSeverity::Blocker,
+            message: "diagonal".to_owned(),
+            details: json!({"processes":{"total_count":1,"redacted_count":1,"truncated_count":0,"examples":[]}}),
+        };
+        assert!(diagonal_finding_source(&finding).is_none());
+        let mut old = finding;
+        old.details = json!({"m_zero_diagonal_count":1});
+        assert!(diagonal_finding_source(&old).is_none());
     }
 
     #[test]
