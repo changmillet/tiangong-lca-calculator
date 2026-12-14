@@ -2048,6 +2048,43 @@ mod tests {
     }
 
     #[test]
+    fn diagonal_guard_counts_eligible_before_lineage_and_rejects_false_allocations() {
+        let mut input = diagonal_guard_fixture(1.5);
+        input.policy.run_factorization = false;
+        let graph = input.compiled_graph.as_mut().unwrap();
+        let d = graph.provider_decisions.last_mut().unwrap();
+        let mut rejected = d.candidates[0].clone();
+        rejected.provider_idx = 1;
+        rejected.provider_id = graph.processes[1].process_id;
+        rejected.eligibility = CompiledProviderCandidateEligibility::RejectedSameSignReference;
+        d.candidates.push(rejected);
+        let counts = |input: &MatrixReadinessInput| {
+            let r = verify_matrix_readiness(input);
+            let row = &r
+                .blockers
+                .iter()
+                .find(|b| b.code == "m_non_positive_diagonal")
+                .unwrap()
+                .details["processes"]["examples"][0]["exchanges"][0];
+            (
+                row["candidate_provider_count"].as_u64(),
+                row["provider_count"].as_u64(),
+            )
+        };
+        // Snapshot builder includes sign-rejected candidates for diagnostics.
+        assert_eq!(counts(&input), (Some(1), Some(1)));
+        let graph = input.compiled_graph.as_mut().unwrap();
+        let d = graph.provider_decisions.last_mut().unwrap();
+        d.candidate_provider_count = 2;
+        assert_eq!(counts(&input), (None, None));
+        let graph = input.compiled_graph.as_mut().unwrap();
+        let d = graph.provider_decisions.last_mut().unwrap();
+        d.candidate_provider_count = 1;
+        d.candidates[0].provider_version = "01.00.001".to_owned();
+        assert_eq!(counts(&input), (None, None));
+    }
+
+    #[test]
     fn diagonal_guard_ambiguous_provider_counts_remain_unknown() {
         let mut input = diagonal_guard_fixture(1.5);
         input.policy.run_factorization = false;

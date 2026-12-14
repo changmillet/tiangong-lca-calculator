@@ -6,8 +6,11 @@ use solver_core::SparseTriplet;
 use uuid::Uuid;
 
 use crate::{
+    calculation_bundle::validate_version,
     compiled_graph::{
-        CompiledExchangeDirection, CompiledGraph, CompiledReferencePort, CompiledSourceFlowType,
+        CompiledExchangeDirection, CompiledGraph,
+        CompiledProviderCandidateEligibility as Eligibility, CompiledProviderDecision,
+        CompiledReferencePort, CompiledSourceFlowType,
     },
     graph_types::ScopeProcessPartition,
 };
@@ -79,8 +82,9 @@ fn valid_port(p: &CompiledReferencePort) -> bool {
         CompiledExchangeDirection::Input => -p.raw_amount,
         CompiledExchangeDirection::Output => p.raw_amount,
     };
-    !p.flow_version.is_empty()
-        && !p.reference_exchange_internal_id.is_empty()
+    !p.flow_id.is_nil()
+        && validate_version(&p.flow_version, "reference flow version").is_ok()
+        && !p.reference_exchange_internal_id.trim().is_empty()
         && matches!(
             p.source_flow_type,
             CompiledSourceFlowType::Product | CompiledSourceFlowType::Waste
@@ -123,7 +127,7 @@ fn witness_valid(
         && b.routing_weight.is_finite()
         && b.routing_weight > 0.0
         && b.routing_weight <= 1.0
-        && !b.residual_exchange_internal_id.is_empty()
+        && !b.residual_exchange_internal_id.trim().is_empty()
         && close(expected, b.activity_requirement)
 }
 
@@ -132,7 +136,8 @@ fn valid_axis(graph: &CompiledGraph, count: i32) -> bool {
     usize::try_from(count).ok() == Some(graph.processes.len())
         && graph.processes.iter().enumerate().all(|(i, p)| {
             usize::try_from(p.process_idx).ok() == Some(i)
-                && !p.process_version.is_empty()
+                && !p.process_id.is_nil()
+                && validate_version(&p.process_version, "process version").is_ok()
                 && identities.insert((p.process_id, &p.process_version))
         })
 }
@@ -169,6 +174,50 @@ fn sample(list: &mut Examples, idx: i32, a: f64, graph: Option<&CompiledGraph>, 
         exchanges_truncated: None,
         exchanges: Vec::new(),
     });
+}
+
+/// Candidate counts include sign-eligible references *before* lineage filtering.
+/// A decision can also carry rejected candidates as diagnostic evidence.
+fn consistent_counts(graph: &CompiledGraph, d: &CompiledProviderDecision) -> bool {
+    if d.failure_reason.is_some()
+        || d.resolution_strategy.is_none()
+        || usize::try_from(d.matched_provider_count).ok() != Some(d.allocations.len())
+    {
+        return false;
+    }
+    let mut before_lineage = BTreeSet::new();
+    let mut eligible = BTreeSet::new();
+    for c in &d.candidates {
+        if !matches!(
+            c.eligibility,
+            Eligibility::AcceptedOppositeSignReference
+                | Eligibility::AcceptedAvoidedBurdenReference
+                | Eligibility::AcceptedReferenceOutput
+        ) {
+            continue;
+        }
+        let Some(actual) = usize::try_from(c.provider_idx)
+            .ok()
+            .and_then(|i| graph.processes.get(i))
+        else {
+            return false;
+        };
+        if !c.output_exchange_is_reference
+            || actual.process_id != c.provider_id
+            || actual.process_version != c.provider_version
+            || !before_lineage.insert(c.provider_idx)
+        {
+            return false;
+        }
+        if c.lineage_rejection_reason.is_none() {
+            eligible.insert(c.provider_idx);
+        }
+    }
+    usize::try_from(d.candidate_provider_count).ok() == Some(before_lineage.len())
+        && d.allocations
+            .iter()
+            .all(|a| a.weight.is_finite() && a.weight > 0.0 && eligible.remove(&a.provider_idx))
+        && close(d.allocations.iter().map(|a| a.weight).sum(), 1.0)
 }
 
 fn add_provenance(
@@ -222,17 +271,9 @@ fn add_provenance(
                         a.provider_idx == row.process_idx && close(a.weight, b.routing_weight)
                     })
             });
-            let one = decisions.next().filter(|d| {
-                let mut providers = BTreeSet::new();
-                decisions.next().is_none()
-                    && d.candidate_provider_count >= 0
-                    && usize::try_from(d.matched_provider_count).ok() == Some(d.allocations.len())
-                    && usize::try_from(d.candidate_provider_count).ok() == Some(d.candidates.len())
-                    && d.allocations.iter().all(|a| {
-                        a.weight.is_finite() && a.weight > 0.0 && providers.insert(a.provider_idx)
-                    })
-                    && close(d.allocations.iter().map(|a| a.weight).sum(), 1.0)
-            });
+            let one = decisions
+                .next()
+                .filter(|d| decisions.next().is_none() && consistent_counts(graph, d));
             row.exchanges.push(ExchangeEvidence {
                 flow_id: b.flow_id,
                 flow_version: b.flow_version.clone(),

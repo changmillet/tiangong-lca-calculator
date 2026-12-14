@@ -4549,7 +4549,6 @@ fn diagonal_finding_source(finding: &ReadinessFinding) -> Option<ExactDatasetIde
         finding.code.as_str(),
         "m_non_positive_diagonal"
             | "singular_risk_medium"
-            | "m_positive_diagonal_near_zero"
             | "raw_self_ratio_diluted"
             | "signed_self_loop_magnitude"
     ) {
@@ -4571,7 +4570,9 @@ fn diagonal_finding_source(finding: &ReadinessFinding) -> Option<ExactDatasetIde
     }
     let id = row.get("process_id")?.as_str()?.parse().ok()?;
     let version = row.get("version")?.as_str()?.trim();
-    if version.is_empty() {
+    if id == Uuid::nil()
+        || crate::calculation_bundle::validate_version(version, "process version").is_err()
+    {
         return None;
     }
     Some(ExactDatasetIdentity {
@@ -4588,10 +4589,7 @@ fn merge_medium_singular_risk_warnings(
     for finding in readiness.findings.iter().filter(|finding| {
         matches!(
             finding.code.as_str(),
-            "singular_risk_medium"
-                | "m_positive_diagonal_near_zero"
-                | "raw_self_ratio_diluted"
-                | "signed_self_loop_magnitude"
+            "singular_risk_medium" | "raw_self_ratio_diluted" | "signed_self_loop_magnitude"
         ) && finding.severity == FindingSeverity::Warning
     }) {
         let source = diagonal_finding_source(finding);
