@@ -42,8 +42,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #426 reviewed empty provider demand. Added empty input, missing evidence, conflicting coverage and nonempty controls."
+lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Added v1 and v2 parity, drift rejection and an opt-in large historical family check. Worker #426 reviewed empty provider demand. Added empty input, missing evidence, conflicting coverage and nonempty controls."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -868,6 +868,8 @@ triggered four-host native build/package/numerical qualification workflow; it
 retains evidence and does not publish runtime releases. Its explicit public cache
 source is checked by the existing Worker cache contract. A workflow definition or
 successful compilation does not substitute for a completed native run.
+
+For frozen provider-impact transport, the CLI test compares the full lineage and both native phases across v1 and v2. It also checks repeatability, changed digests, section counts, truncation, trailing data and exclusive publication. Run `cargo test -p solver-worker --test provider_impact_cli -- --include-ignored` to include eleven earlier revisions with more than 64 MiB of synthetic source data. Verify all revisions remain in the membership and an unframed input of the same size fails. For scale testing, record the number of effective Processes, exchanges and overlays separately from input and report sizes, peak memory and time. Replay the same input against the same executable and compare the complete report bytes. Keep synthetic results separate from deployed runtime and live census qualification.
 
 The elementary-only CLI case keeps one normalized reference Process and an elementary exchange. Both phases must retain the reported zero percentage and the no-input warning, with unchanged offline scope. The readiness unit check rejects using this exception with missing or inconsistent graph evidence. Unmatched positive-denominator cases must continue to fail under the closed policy.
 

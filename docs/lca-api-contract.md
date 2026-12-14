@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #426 reviewed empty provider demand. HTTP requests, artifacts, numerical inputs and result identity remain unchanged."
+lastReviewedCommit: c66cd84804622ed371d1fd86f371f50d8f57d41a
+lastReviewedNote: "Worker #424 reviewed the offline diagnostic. Frozen provider evidence has no online API, job, result, storage or snapshot contract change. Worker #426 reviewed empty provider demand. HTTP requests, artifacts, numerical inputs and result identity remain unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

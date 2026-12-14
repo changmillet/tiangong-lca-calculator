@@ -202,3 +202,223 @@ fn online_command_retains_its_environment_backed_settings() {
     assert!(stderr.contains("--snapshot-report-max-files"));
     assert!(stderr.contains("invalid digit"));
 }
+
+const FRAMED: &[u8] = b"\"worker.provider-impact.input.v2\"\n";
+
+fn framed_request(mut input: Value) -> Vec<u8> {
+    let encode = |row: &Value| {
+        let mut bytes = serde_json::to_vec(row).unwrap();
+        bytes.push(b'\n');
+        bytes
+    };
+    let baseline = &mut input["baseline"];
+    let documents = std::mem::take(baseline["documents"].as_array_mut().unwrap());
+    let models = std::mem::take(baseline["models"].as_array_mut().unwrap());
+    let mut frozen = encode(baseline);
+    for item in documents.iter().chain(&models) {
+        frozen.extend(encode(item));
+    }
+    let overlays = input["overlays"].as_array().unwrap();
+    let header = json!({
+        "mode": input["mode"], "expected_worker_sha256": input["expected_worker_sha256"],
+        "baseline_sha256": sha256_bytes(&frozen), "document_count": documents.len(),
+        "model_count": models.len(), "overlay_count": overlays.len()
+    });
+    let mut bytes = FRAMED.to_vec();
+    bytes.extend(encode(&header));
+    bytes.extend(frozen);
+    for row in overlays {
+        bytes.extend(encode(row));
+    }
+    bytes
+}
+
+#[test]
+fn framed_report_matches_complete_v1_phases_and_rejects_input_drift() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("request");
+    let target = temp.path().join("report");
+    let mut input: Value = serde_json::from_str(include_str!(
+        "fixtures/provider_impact_v1/singular-template.json"
+    ))
+    .unwrap();
+    input["expected_worker_sha256"] = json!(binary_hash());
+    let existing = serde_json::to_vec(&input).unwrap();
+    fs::write(&path, &existing).unwrap();
+    let v1 = command(&path, &sha256_bytes(&existing), &target, &[]);
+    assert!(
+        v1.status.success(),
+        "{}",
+        String::from_utf8_lossy(&v1.stderr)
+    );
+    let original: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
+    fs::remove_file(&target).unwrap();
+    let raw = framed_request(input.clone());
+    fs::write(&path, &raw).unwrap();
+    assert!(
+        !command(&path, &"0".repeat(64), &target, &[])
+            .status
+            .success()
+    );
+    assert!(!target.exists());
+    let first = command(&path, &sha256_bytes(&raw), &target, &[]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let output = fs::read(&target).unwrap();
+    assert_equivalent(&original, &raw, &output);
+    assert!(
+        !command(&path, &sha256_bytes(&raw), &target, &[])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&target).unwrap(), output);
+    fs::remove_file(&target).unwrap();
+    assert!(
+        command(&path, &sha256_bytes(&raw), &target, &[])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&target).unwrap(), output);
+    fs::remove_file(&target).unwrap();
+    let mut corrupt = raw.clone();
+    corrupt.insert(
+        FRAMED.len()
+            + raw[FRAMED.len()..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .unwrap()
+            + 1,
+        b' ',
+    );
+    let mut wrong = input.clone();
+    wrong["expected_worker_sha256"] = json!("0".repeat(64));
+    let change_count = |count: &str| {
+        String::from_utf8(raw.clone())
+            .unwrap()
+            .replacen(
+                "\"overlay_count\":1",
+                &format!("\"overlay_count\":{count}"),
+                1,
+            )
+            .into_bytes()
+    };
+    for bad in [
+        corrupt,
+        change_count("0"),
+        change_count("2"),
+        change_count("10001"),
+        [raw[..raw.len() - 1].to_vec(), b"\r\n".to_vec()].concat(),
+        raw[..raw.len() - 1].to_vec(),
+        [raw.as_slice(), b"{}\n"].concat(),
+        framed_request(wrong),
+    ] {
+        fs::write(&path, &bad).unwrap();
+        assert!(
+            !command(&path, &sha256_bytes(&bad), &target, &[])
+                .status
+                .success()
+        );
+        assert!(!target.exists());
+    }
+}
+
+fn assert_equivalent(original: &Value, raw: &[u8], output: &[u8]) {
+    let lines: Vec<Value> = std::str::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 4);
+    let (header, body) = output.split_at(output.iter().position(|c| *c == b'\n').unwrap() + 1);
+    assert!(header.len() < 8 * 1024 * 1024);
+    assert_eq!(
+        lines[0]["schema_version"],
+        "worker.provider-impact.report.v2"
+    );
+    assert_eq!(lines[0]["input_sha256"], sha256_bytes(raw));
+    assert_eq!(lines[0]["payload_sha256"], sha256_bytes(body));
+    assert_eq!(lines[0]["payload_bytes"], body.len());
+    assert_eq!(lines[1], original["lineage_evidence"]);
+    for (at, phase) in [(2, "before"), (3, "after")] {
+        assert_eq!(lines[at], original[phase]);
+        assert_eq!(
+            lines[0][phase]["blocker_count"],
+            lines[at]["readiness"]["blockers"].as_array().unwrap().len()
+        );
+        assert_eq!(
+            lines[0][phase]["unresolved_balance_count"],
+            lines[at]["unresolved_balances"].as_array().unwrap().len()
+        );
+    }
+    for key in [
+        "affected_processes",
+        "affected_models",
+        "overlays",
+        "scope",
+        "input_membership",
+        "selection_context",
+        "operation_counts",
+    ] {
+        assert_eq!(lines[0][key], original[key], "{key}");
+    }
+    let mut summary = lines[0].clone();
+    let h = summary
+        .as_object_mut()
+        .unwrap()
+        .remove("report_sha256")
+        .unwrap();
+    assert_eq!(h, canonical_json_sha256(&summary).unwrap());
+}
+
+/// Large transport regression. Use earlier visible revisions of a connected
+/// Process so the axis stays fixed and missing history is easy to detect.
+#[test]
+#[ignore = "materializes more than 64 MiB of synthetic frozen bodies"]
+fn framed_inventory_preserves_large_visible_revision_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("request");
+    let target = temp.path().join("report");
+    let mut input: Value = serde_json::from_str(include_str!(
+        "fixtures/provider_impact_v1/singular-template.json"
+    ))
+    .unwrap();
+    input["expected_worker_sha256"] = json!(binary_hash());
+    let documents = input["baseline"]["documents"].as_array_mut().unwrap();
+    for n in 1..=11 {
+        let mut prior = documents[0].clone();
+        let version = format!("00.00.{n:03}");
+        prior["identity"]["version"] = json!(version);
+        let data = &mut prior["document"]["processDataSet"];
+        data["administrativeInformation"]["publicationAndOwnership"]["common:dataSetVersion"] =
+            json!(version);
+        data["processInformation"]["dataSetInformation"]["common:generalComment"] =
+            json!({"@xml:lang":"en", "#text":"a".repeat(6*1024*1024)});
+        prior["document_sha256"] = json!(canonical_json_sha256(&prior["document"]).unwrap());
+        documents.push(prior);
+    }
+    let count = documents.len();
+    let bytes = framed_request(input);
+    assert!(bytes.len() > 64 * 1024 * 1024);
+    fs::write(&path, &bytes).unwrap();
+    let result = command(&path, &sha256_bytes(&bytes), &target, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output = fs::read(&target).unwrap();
+    let summary: Value =
+        serde_json::from_slice(output.split(|b| *b == b'\n').next().unwrap()).unwrap();
+    assert_eq!(summary["input_membership"].as_array().unwrap().len(), count);
+    fs::remove_file(&target).unwrap();
+    let mut unframed = bytes;
+    unframed[0] = b'{';
+    fs::write(&path, &unframed).unwrap();
+    let result = command(&path, &sha256_bytes(&unframed), &target, &[]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("exceeds 64 MiB"));
+    assert!(!target.exists());
+}
