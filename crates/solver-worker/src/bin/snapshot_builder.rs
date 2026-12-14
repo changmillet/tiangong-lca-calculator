@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, TimeDelta, Utc};
 use clap::{CommandFactory, Parser};
 
+#[path = "snapshot_builder/closure_diagnostics.rs"]
+mod closure_diagnostics;
 #[path = "snapshot_builder/provider_impact.rs"]
 mod provider_impact;
 #[path = "snapshot_builder/requested_versions.rs"]
@@ -1380,6 +1382,7 @@ struct ResolvedRequestScopeSummary {
 
 #[derive(Debug, Clone)]
 struct ResolvedProcessSelection {
+    closure_diagnostics: Option<closure_diagnostics::Report>,
     processes: Vec<ProcessRow>,
     scope_summary: ResolvedRequestScopeSummary,
 }
@@ -2223,6 +2226,20 @@ async fn run_snapshot_builder(cli: Cli) -> anyhow::Result<()> {
     )?;
     if scope_closure_snapshot.is_none() {
         requested_versions::unique_axis(&resolved_scope.processes)?;
+    }
+    if let Some(diagnostics) = &resolved_scope.closure_diagnostics {
+        match closure_diagnostics::write(
+            diagnostics,
+            &cli.report_dir,
+            requested_snapshot_id,
+            report_policy,
+        ) {
+            Ok(Some(path)) => println!("[closure_selection_diagnostics_json] {}", path.display()),
+            Ok(None) => {}
+            Err(_) => eprintln!(
+                "[report] request-root closure diagnostic write unavailable; numerical build behavior unchanged"
+            ),
+        }
     }
     let (provider_lineage, provider_lineage_fetch_sec) =
         if let Some(snapshot) = closure_provider_lineage {
@@ -4810,6 +4827,42 @@ fn collect_process_flow_reference_requests(processes: &[ProcessRow]) -> FlowRefe
     requests
 }
 
+#[derive(Debug)]
+struct FlowRevisionFailure {
+    exchange_id: String,
+    internal_id: Option<String>,
+    flow_id: Uuid,
+    requested_version: Option<String>,
+}
+impl FlowRevisionFailure {
+    fn from_exchange(exchange: &ParsedExchange, omitted: bool) -> Self {
+        Self {
+            exchange_id: exchange.exchange_id.clone(),
+            internal_id: exchange.internal_id.clone(),
+            flow_id: exchange.flow_id,
+            requested_version: (!omitted).then(|| exchange.flow_version.clone()),
+        }
+    }
+}
+impl std::fmt::Display for FlowRevisionFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(version) = &self.requested_version {
+            write!(
+                f,
+                "exchange references a missing or invisible exact Flow revision: exchange={} flow={} referenced_version={}",
+                self.exchange_id, self.flow_id, version
+            )
+        } else {
+            write!(
+                f,
+                "exchange references a Flow without a resolvable visible revision: exchange={} flow={} referenced_version=<omitted>",
+                self.exchange_id, self.flow_id
+            )
+        }
+    }
+}
+impl std::error::Error for FlowRevisionFailure {}
+
 fn resolve_requested_flow_versions(
     exchanges: &mut [ParsedExchange],
     flow_meta: &ResolvedFlowMetadata,
@@ -4827,13 +4880,7 @@ fn resolve_requested_flow_versions_with_available(
             let selected_version = flow_meta
                 .omitted_version_by_id
                 .get(&exchange.flow_id)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "exchange references a Flow without a resolvable visible revision: exchange={} flow={} referenced_version=<omitted>",
-                        exchange.exchange_id,
-                        exchange.flow_id
-                    )
-                })?;
+                .ok_or_else(|| FlowRevisionFailure::from_exchange(exchange, true))?;
             exchange.flow_version.clone_from(selected_version);
         } else {
             let identity = flow_link_identity(exchange);
@@ -4842,12 +4889,7 @@ fn resolve_requested_flow_versions_with_available(
             {
                 continue;
             }
-            return Err(anyhow::anyhow!(
-                "exchange references a missing or invisible exact Flow revision: exchange={} flow={} referenced_version={}",
-                exchange.exchange_id,
-                exchange.flow_id,
-                exchange.flow_version
-            ));
+            return Err(FlowRevisionFailure::from_exchange(exchange, false).into());
         }
     }
     Ok(())
@@ -8007,6 +8049,7 @@ fn resolve_process_selection_with_options(
             provider_rule,
         )?;
         return Ok(ResolvedProcessSelection {
+            closure_diagnostics: None,
             processes: candidate_processes,
             scope_summary: ResolvedRequestScopeSummary {
                 selection_mode: SnapshotSelectionMode::FilteredLibrary,
@@ -8020,6 +8063,7 @@ fn resolve_process_selection_with_options(
     }
 
     let processes = candidate_processes;
+    let mut closure_diagnostics = closure_diagnostics::Collector::new(&processes, provider_rule);
     let source_flow_type_by_identity = resolved_flow_meta.map(|meta| {
         meta.by_identity
             .iter()
@@ -8048,6 +8092,13 @@ fn resolve_process_selection_with_options(
         let (meta, mut exchanges, _, _, _) = match parsed {
             Ok(parsed) => parsed,
             Err(_) if !requested_root_keys.contains(&(proc_row.id, proc_row.version.clone())) => {
+                closure_diagnostics.excluded(
+                    process_idx,
+                    proc_row,
+                    closure_diagnostics::Stage::ProcessParseRejected,
+                    None,
+                    None,
+                );
                 process_meta.push(ProcessMeta {
                     process_idx,
                     process_id: proc_row.id,
@@ -8071,6 +8122,15 @@ fn resolve_process_selection_with_options(
                 if requested_root_keys.contains(&(proc_row.id, proc_row.version.clone())) {
                     return Err(error);
                 }
+                let mut references = exchanges.iter().filter(|x| x.is_reference_exchange);
+                let declared = references.next().filter(|_| references.next().is_none());
+                closure_diagnostics.excluded(
+                    process_idx,
+                    proc_row,
+                    closure_diagnostics::Stage::FlowRevisionRejected,
+                    error.downcast_ref::<FlowRevisionFailure>(),
+                    declared,
+                );
                 process_meta.push(meta);
                 residual_exchanges_by_idx.push(Vec::new());
                 continue;
@@ -8173,22 +8233,48 @@ fn resolve_process_selection_with_options(
                 allow_explicit_provider_hints,
             ) {
                 ExplicitProviderResolution::Resolved(provider_idx) => vec![provider_idx],
-                ExplicitProviderResolution::Failed(_) => Vec::new(),
+                ExplicitProviderResolution::Failed(reason) => {
+                    closure_diagnostics.decision(closure_diagnostics::Observation {
+                        exchange,
+                        meta: &process_meta,
+                        ports: reference_ports,
+                        sign_eligible: None,
+                        gate: None,
+                        lineage_count: None,
+                        selected: &[],
+                        failure: Some(reason),
+                        strategy: None,
+                        geography: None,
+                    });
+                    Vec::new()
+                }
                 ExplicitProviderResolution::NotApplicable => {
-                    let providers = eligible_balancing_process_indices(
-                        implicit_reference_ports.get(&flow_identity),
+                    // Root-only supplements are not candidate ports for implicit routing.
+                    let reference_ports = implicit_reference_ports.get(&flow_identity);
+                    let sign_eligible = eligible_balancing_process_indices(
+                        reference_ports,
                         residual_coefficient,
                         sign_mode,
                     );
-                    let providers = apply_provider_lineage_gate(
+                    let mut gate = apply_provider_lineage_gate(
                         provider_rule,
-                        &providers,
+                        &sign_eligible,
                         &process_meta,
                         provider_lineage,
-                    )?
-                    .providers;
+                    )?;
+                    let providers = std::mem::take(&mut gate.providers);
                     let provider_cnt = providers.len();
-                    if provider_cnt == 1 {
+                    let mut failure = gate
+                        .unresolved
+                        .then_some(CompiledProviderFailureReason::LineageOverlapRequiresBinding);
+                    let mut strategy = None;
+                    let mut geography = None;
+                    let chosen = if provider_cnt == 1 {
+                        strategy = Some(if gate.selected_model_result.is_some() {
+                            CompiledProviderResolutionStrategy::SelectedModelResult
+                        } else {
+                            CompiledProviderResolutionStrategy::UniqueProvider
+                        });
                         providers
                     } else if provider_cnt > 1 {
                         match resolve_multi_provider(
@@ -8197,16 +8283,45 @@ fn resolve_process_selection_with_options(
                             &providers,
                             &process_meta,
                         )? {
-                            MultiProviderDecision::Resolved(resolution) => resolution
-                                .allocations
-                                .into_iter()
-                                .map(|(provider_idx, _weight)| provider_idx)
-                                .collect::<Vec<_>>(),
-                            MultiProviderDecision::Unresolved(_) => Vec::new(),
+                            MultiProviderDecision::Resolved(resolution) => {
+                                strategy = Some(resolution.resolution_strategy);
+                                geography = resolution.geography_tier;
+                                resolution
+                                    .allocations
+                                    .into_iter()
+                                    .map(|(provider_idx, _weight)| provider_idx)
+                                    .collect::<Vec<_>>()
+                            }
+                            MultiProviderDecision::Unresolved(reason) => {
+                                failure = Some(reason);
+                                Vec::new()
+                            }
                         }
                     } else {
+                        if failure.is_none() {
+                            failure = Some(no_balancing_reference_failure_reason(reference_ports));
+                        }
                         Vec::new()
+                    };
+                    if failure.is_some()
+                        || !gate.rejection_by_provider.is_empty()
+                        || provider_cnt > 1
+                        || reference_ports.map_or(0, Vec::len) != sign_eligible.len()
+                    {
+                        closure_diagnostics.decision(closure_diagnostics::Observation {
+                            exchange,
+                            meta: &process_meta,
+                            ports: reference_ports,
+                            sign_eligible: Some(&sign_eligible),
+                            gate: Some(&gate),
+                            lineage_count: Some(provider_cnt),
+                            selected: &chosen,
+                            failure,
+                            strategy,
+                            geography,
+                        });
                     }
+                    chosen
                 }
             };
             for provider_idx in next_indices {
@@ -8219,6 +8334,7 @@ fn resolve_process_selection_with_options(
 
     let mut selected_indices = selected.into_iter().collect::<Vec<_>>();
     selected_indices.sort_unstable();
+    let closure_diagnostics = closure_diagnostics.finish(&selected_indices);
     let mut resolved_processes = Vec::with_capacity(selected_indices.len());
     let mut selected_rows = Vec::with_capacity(selected_indices.len());
     for idx in selected_indices {
@@ -8257,6 +8373,7 @@ fn resolve_process_selection_with_options(
     )?;
 
     Ok(ResolvedProcessSelection {
+        closure_diagnostics: Some(closure_diagnostics),
         processes: selected_rows,
         scope_summary: ResolvedRequestScopeSummary {
             selection_mode: SnapshotSelectionMode::RequestRootsClosure,
@@ -16819,6 +16936,808 @@ mod tests {
             .map(|row| row.id)
             .collect::<Vec<_>>();
         assert_eq!(selected_ids, vec![root_process_id, local_provider_id]);
+    }
+
+    #[tokio::test]
+    async fn closure_diagnostics_retains_pretrim_routing_reason_without_changing_final_axis() {
+        let consumer = Uuid::from_u128(0x0010_4603_0401);
+        let u = Uuid::from_u128(0x0010_4603_0402);
+        let r = Uuid::from_u128(0x0010_4603_0403);
+        let product = Uuid::from_u128(0x0010_4603_0404);
+        let own = Uuid::from_u128(0x0010_4603_0405);
+        let processes = vec![
+            test_process_row(
+                consumer,
+                "synthetic-consumer",
+                "0",
+                &[
+                    test_exchange_json("0", "Output", own, "01.00.000", 1.),
+                    test_exchange_json("1", "Input", product, "01.00.000", 1.),
+                ],
+            ),
+            test_process_row(
+                u,
+                "synthetic-u",
+                "0",
+                &[test_exchange_json("0", "Output", product, "01.00.000", 1.)],
+            ),
+            test_process_row(
+                r,
+                "synthetic-r",
+                "0",
+                &[test_exchange_json("0", "Output", product, "01.00.000", 1.)],
+            ),
+        ];
+        let sources = super::provider_impact::FrozenSources::from_flows_and_methods(
+            vec![
+                test_flow_row(product, "01.00.000", "Product flow"),
+                test_flow_row(own, "01.00.000", "Product flow"),
+            ],
+            &[],
+        );
+        let full = super::compile_scope_graph_from_source(
+            super::SnapshotSourceReader::Frozen(&sources),
+            processes.clone(),
+            None,
+            None,
+            ProviderRule::StrictUniqueProvider,
+            NormalizationMode::Strict,
+            AllocationMode::Strict,
+            &[],
+            &super::ProviderLineageIndex::default(),
+            super::ArtifactPurpose::CalculationBundle,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            full.graph.provider_decisions[0].failure_reason,
+            Some(CompiledProviderFailureReason::RuleRequiresUniqueProvider)
+        );
+        let selected = resolve_process_selection(
+            processes,
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(consumer, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            selected.processes.iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![consumer]
+        );
+        let final_graph = super::compile_scope_graph_from_source(
+            super::SnapshotSourceReader::Frozen(&sources),
+            selected.processes.clone(),
+            None,
+            None,
+            ProviderRule::StrictUniqueProvider,
+            NormalizationMode::Strict,
+            AllocationMode::Strict,
+            &[],
+            &super::ProviderLineageIndex::default(),
+            super::ArtifactPurpose::CalculationBundle,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            final_graph.graph.provider_decisions[0].failure_reason,
+            Some(CompiledProviderFailureReason::NoProviderCandidates)
+        );
+        assert!(
+            selected
+                .closure_diagnostics
+                .as_ref()
+                .unwrap()
+                .events
+                .iter()
+                .any(|e| e.failure_reason
+                    == Some(CompiledProviderFailureReason::RuleRequiresUniqueProvider))
+        );
+    }
+
+    fn closure_diag_rows() -> (Vec<ProcessRow>, Uuid, Uuid) {
+        let c = Uuid::from_u128(0x0104_6030_4101);
+        let u = Uuid::from_u128(0x0104_6030_4102);
+        let r = Uuid::from_u128(0x0104_6030_4103);
+        let f = Uuid::from_u128(0x0104_6030_4104);
+        let own = Uuid::from_u128(0x0104_6030_4105);
+        (
+            vec![
+                test_process_row(
+                    c,
+                    "consumer-body-marker",
+                    "0",
+                    &[
+                        test_exchange_json("0", "Output", own, "01.00.000", 1.),
+                        test_exchange_json("1", "Input", f, "01.00.000", 1.),
+                    ],
+                ),
+                test_process_row(
+                    u,
+                    "provider-body-marker",
+                    "0",
+                    &[test_exchange_json("0", "Output", f, "01.00.000", 1.)],
+                ),
+                test_process_row(
+                    r,
+                    "other-body-marker",
+                    "0",
+                    &[test_exchange_json("0", "Output", f, "01.00.000", 1.)],
+                ),
+            ],
+            c,
+            f,
+        )
+    }
+
+    #[test]
+    fn closure_diagnostics_use_only_implicit_ports_for_ordinary_supply() {
+        let (mut rows, c, _) = closure_diag_rows();
+        let mut old = rows[1].clone();
+        old.version = "00.00.009".to_owned();
+        old.implicit_provider_eligible = false;
+        let roots = [
+            RequestRootProcess::new(c, "01.00.000"),
+            RequestRootProcess::new(old.id, &old.version),
+        ];
+        let run = |candidates| {
+            resolve_process_selection(
+                candidates,
+                false,
+                &[100],
+                None,
+                &roots,
+                ProviderRule::StrictUniqueProvider,
+                0,
+                None,
+            )
+            .unwrap()
+        };
+        let no_default = run(vec![rows[0].clone(), old.clone()]);
+        let report = no_default.closure_diagnostics.unwrap();
+        let event = &report.events[0];
+        assert_eq!(
+            event.failure_reason,
+            Some(CompiledProviderFailureReason::NoProviderCandidates)
+        );
+        assert_eq!(event.reference_port_count, Some(0));
+        assert!(event.candidates.is_empty());
+
+        rows.push(old);
+        let selected = run(rows);
+        super::requested_versions::unique_axis(&selected.processes).unwrap();
+        assert_eq!(selected.processes.len(), 2);
+        assert_eq!(selected.processes[1].version, "00.00.009");
+        let report = selected.closure_diagnostics.unwrap();
+        let event = &report.events[0];
+        assert_eq!(report.candidate_axis_size, 4);
+        assert_eq!(
+            event.failure_reason,
+            Some(CompiledProviderFailureReason::RuleRequiresUniqueProvider)
+        );
+        assert_eq!(event.reference_port_count, Some(2));
+        assert_eq!(event.sign_eligible_process_count, Some(2));
+        assert_eq!(event.candidates.len(), 2);
+        for candidate in &event.candidates {
+            assert_eq!(
+                candidate.process.identity.as_ref().unwrap().version,
+                "01.00.000"
+            );
+            assert!(candidate.process.selected_axis_index.is_none());
+        }
+    }
+
+    #[test]
+    fn closure_diagnostics_separates_absence_wrong_sign_and_excluded_parse() {
+        let (rows, c, f) = closure_diag_rows();
+        let select = |rows| {
+            resolve_process_selection(
+                rows,
+                false,
+                &[100],
+                None,
+                &[RequestRootProcess::new(c, "01.00.000")],
+                ProviderRule::StrictUniqueProvider,
+                0,
+                None,
+            )
+            .unwrap()
+        };
+        let absent = select(vec![rows[0].clone()]);
+        assert_eq!(
+            absent.closure_diagnostics.unwrap().events[0].failure_reason,
+            Some(CompiledProviderFailureReason::NoProviderCandidates)
+        );
+        let wrong = test_process_row(
+            rows[1].id,
+            "wrong-sign-body",
+            "0",
+            &[test_exchange_json("0", "Output", f, "01.00.000", -1.)],
+        );
+        let mismatch = select(vec![rows[0].clone(), wrong]);
+        let event = &mismatch.closure_diagnostics.as_ref().unwrap().events[0];
+        assert_eq!(
+            event.failure_reason,
+            Some(CompiledProviderFailureReason::NoOppositeSignReference)
+        );
+        assert_eq!(event.reference_port_count, Some(1));
+        assert_eq!(event.sign_eligible_process_count, Some(0));
+        let broken = test_process_row(
+            rows[1].id,
+            "not-logged",
+            "99",
+            &[test_exchange_json("0", "Output", f, "01.00.000", 1.)],
+        );
+        let excluded = select(vec![rows[0].clone(), broken.clone()]);
+        let report = excluded.closure_diagnostics.as_ref().unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|e| e.stage == super::closure_diagnostics::Stage::ProcessParseRejected)
+        );
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|e| e.failure_reason
+                    == Some(CompiledProviderFailureReason::NoProviderCandidates))
+        );
+        let error = resolve_process_selection(
+            vec![broken.clone()],
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(broken.id, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("referenceToReferenceFlow=99"));
+    }
+
+    #[test]
+    fn closure_diagnostics_retains_exact_flow_failure_and_never_invents_omitted_version() {
+        let (mut rows, c, f) = closure_diag_rows();
+        rows.truncate(2);
+        let missing = Uuid::from_u128(0x0104_6030_4199);
+        let extra = test_exchange_json("2", "Input", missing, "01.00.099", 1.);
+        rows[1].json["processDataSet"]["exchanges"]["exchange"]
+            .as_array_mut()
+            .unwrap()
+            .push(extra);
+        let mut flow_meta = super::ResolvedFlowMetadata::default();
+        for e in &rows[0].json["processDataSet"]["exchanges"]["exchange"]
+            .as_array()
+            .unwrap()
+            .clone()
+        {
+            let id = e["referenceToFlowDataSet"]["@refObjectId"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            flow_meta.by_identity.insert(
+                super::flow_link_identity_from_parts(id, "01.00.000"),
+                test_flow_row(id, "01.00.000", "Product flow"),
+            );
+        }
+        let selected = super::resolve_process_selection_with_flow_versions(
+            rows.clone(),
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+            Some(&flow_meta),
+            &super::ProviderLineageIndex::default(),
+        )
+        .unwrap();
+        let report = selected.closure_diagnostics.as_ref().unwrap();
+        let e = report
+            .events
+            .iter()
+            .find(|e| e.stage == super::closure_diagnostics::Stage::FlowRevisionRejected)
+            .unwrap();
+        assert_eq!(e.flow.as_ref().unwrap().id, missing);
+        assert_eq!(
+            e.flow.as_ref().unwrap().version.as_deref(),
+            Some("01.00.099")
+        );
+        assert_eq!(e.exchange_internal_id.as_deref(), Some("2"));
+        assert_eq!(e.parsed_reference_flow.as_ref().unwrap().id, f);
+        rows[1].json["processDataSet"]["exchanges"]["exchange"][1]["referenceToFlowDataSet"]
+            .as_object_mut()
+            .unwrap()
+            .remove("@version");
+        let omitted = super::resolve_process_selection_with_flow_versions(
+            rows,
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+            Some(&flow_meta),
+            &super::ProviderLineageIndex::default(),
+        )
+        .unwrap();
+        let event = omitted
+            .closure_diagnostics
+            .as_ref()
+            .unwrap()
+            .events
+            .iter()
+            .find(|e| e.stage == super::closure_diagnostics::Stage::FlowRevisionRejected)
+            .unwrap();
+        assert_eq!(event.flow.as_ref().unwrap().version, None);
+    }
+
+    #[test]
+    fn closure_diagnostics_preserves_lineage_rejection_without_reinterpreting_default_volume() {
+        let (mut rows, c, _) = closure_diag_rows();
+        let model = Uuid::from_u128(0x0104_6030_4150);
+        for row in &mut rows {
+            row.model_id = Some(model);
+            row.model_version = Some("01.00.000".to_owned());
+        }
+        let models = vec![super::LifecycleModelLineageRow {
+            identity: super::VersionedModelIdentity::new(model, "01.00.000"),
+            modified_at: None,
+            json: lineage_model_json(rows[2].id, &[rows[1].id]),
+        }];
+        let roots = vec![RequestRootProcess::new(c, "01.00.000")];
+        let lineage = super::build_provider_lineage_index(&rows, &models, &roots);
+        let strict = super::resolve_process_selection_with_flow_versions(
+            rows.clone(),
+            false,
+            &[100],
+            None,
+            &roots,
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+            None,
+            &lineage,
+        )
+        .unwrap();
+        assert_eq!(strict.processes.len(), 1);
+        let event = &strict.closure_diagnostics.as_ref().unwrap().events[0];
+        assert_eq!(
+            event.failure_reason,
+            Some(CompiledProviderFailureReason::LineageOverlapRequiresBinding)
+        );
+        assert_eq!(event.reference_port_count, Some(2));
+        assert!(event.candidates.iter().all(|c| c.lineage_rejection
+            == Some(super::CompiledProviderLineageRejectionReason::LineageOverlapRequiresBinding)));
+        let volume = super::resolve_process_selection_with_flow_versions(
+            rows,
+            false,
+            &[100],
+            None,
+            &roots,
+            ProviderRule::SplitByProcessVolume,
+            0,
+            None,
+            None,
+            &lineage,
+        )
+        .unwrap();
+        assert_eq!(volume.processes.len(), 3);
+        let event = &volume.closure_diagnostics.as_ref().unwrap().events[0];
+        assert_eq!(event.failure_reason, None);
+        assert_eq!(event.routing_selected_process_count, Some(2));
+        assert!(
+            event
+                .candidates
+                .iter()
+                .all(|c| c.lineage_rejection.is_none() && c.selected_for_closure)
+        );
+    }
+
+    #[test]
+    fn closure_diagnostics_filters_private_identities_names_and_bodies() {
+        let (mut rows, c, _) = closure_diag_rows();
+        rows[1].state_code = 0;
+        rows[1].user_id = Some(Uuid::new_v4());
+        let secret = rows[1].id.to_string();
+        rows[1].version = "00.11.999".to_owned();
+        rows[1].json["processDataSet"]["administrativeInformation"]["publicationAndOwnership"]["common:dataSetVersion"] =
+            serde_json::json!("00.11.999");
+        rows[1].json["SYNTHETIC_PRIVATE_BODY"] =
+            serde_json::json!({"body":"not actual credentials"});
+        let selected = resolve_process_selection(
+            rows.clone(),
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap();
+        let report = selected.closure_diagnostics.unwrap();
+        let value = serde_json::to_string(&report).unwrap();
+        for marker in [
+            &secret,
+            "00.11.999",
+            "body-marker",
+            "SYNTHETIC_PRIVATE_BODY",
+            "processDataSet",
+        ] {
+            assert!(!value.contains(marker));
+        }
+        assert_eq!(report.events[0].candidate_records_redacted, 1);
+        assert_eq!(report.events[0].candidates.len(), 1);
+        rows[0].state_code = 0;
+        let hidden_consumer = resolve_process_selection(
+            rows,
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap();
+        let report = hidden_consumer.closure_diagnostics.unwrap();
+        assert_eq!(report.events_redacted, 1);
+        assert!(report.events.is_empty());
+    }
+
+    #[tokio::test]
+    async fn closure_diagnostics_keeps_index_spaces_and_real_provider_weights_unchanged() {
+        let (mut rows, c, f) = closure_diag_rows();
+        let own=rows[0].json["processDataSet"]["exchanges"]["exchange"][0]["referenceToFlowDataSet"]["@refObjectId"].as_str().unwrap().parse().unwrap();
+        rows[2] = test_process_row(
+            rows[2].id,
+            "wrong-body",
+            "0",
+            &[test_exchange_json("0", "Output", f, "01.00.000", -1.)],
+        );
+        let reordered = vec![rows[1].clone(), rows[2].clone(), rows[0].clone()];
+        let selected = resolve_process_selection(
+            reordered,
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap();
+        let event = &selected.closure_diagnostics.as_ref().unwrap().events[0];
+        assert_eq!(event.consumer.pretrim_candidate_index, 2);
+        assert_eq!(event.consumer.selected_axis_index, Some(1));
+        assert_eq!(event.reference_port_count, Some(2));
+        assert_eq!(event.sign_eligible_process_count, Some(1));
+        assert!(
+            event
+                .candidates
+                .iter()
+                .any(|x| x.process.pretrim_candidate_index == 1
+                    && x.process.selected_axis_index.is_none()
+                    && x.sign_eligible == Some(false))
+        );
+        let sources = super::provider_impact::FrozenSources::from_flows_and_methods(
+            vec![
+                test_flow_row(f, "01.00.000", "Product flow"),
+                test_flow_row(own, "01.00.000", "Product flow"),
+            ],
+            &[],
+        );
+        let graph = super::compile_scope_graph_from_source(
+            super::SnapshotSourceReader::Frozen(&sources),
+            selected.processes,
+            None,
+            None,
+            ProviderRule::StrictUniqueProvider,
+            NormalizationMode::Strict,
+            AllocationMode::Strict,
+            &[],
+            &super::ProviderLineageIndex::default(),
+            super::ArtifactPurpose::CalculationBundle,
+        )
+        .await
+        .unwrap()
+        .graph;
+        assert_eq!(graph.technosphere_edges.len(), 1);
+        assert_eq!(graph.technosphere_edges[0].provider_idx, 0);
+        assert_eq!(graph.technosphere_edges[0].consumer_idx, 1);
+        assert_close(graph.technosphere_edges[0].amount, 1.);
+        assert_close(graph.balance_resolutions[0].routing_weight, 1.);
+    }
+
+    #[test]
+    fn closure_diagnostics_caps_events_and_candidates_with_explicit_counts() {
+        let (mut rows, c, f) = closure_diag_rows();
+        rows.truncate(1);
+        for i in 0..30 {
+            let id = Uuid::from_u128(0x0104_6030_4200 + i);
+            rows.push(test_process_row(
+                id,
+                "bounded-body",
+                "0",
+                &[test_exchange_json("0", "Output", f, "01.00.000", 1.)],
+            ));
+        }
+        let selected = resolve_process_selection(
+            rows,
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap();
+        let event = &selected.closure_diagnostics.as_ref().unwrap().events[0];
+        assert_eq!(event.reference_port_count, Some(30));
+        assert_eq!(event.sign_eligible_process_count, Some(30));
+        assert_eq!(event.candidates.len(), 16);
+        assert_eq!(event.candidate_records_omitted, 14);
+        // Exercise the independent serialized file budget with saturated events.
+        let mut saturated = selected.closure_diagnostics.as_ref().unwrap().clone();
+        saturated.events = vec![event.clone(); 64];
+        saturated.events_observed = 64;
+        saturated
+            .stage_counts
+            .insert(super::closure_diagnostics::Stage::ProviderDecision, 64);
+        for item in &mut saturated.events {
+            for port in &mut item.candidates {
+                port.reference_exchange_internal_id = Some("x".repeat(128));
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let policy = super::LocalSnapshotReportPolicy {
+            mode: super::LocalSnapshotReportMode::Force,
+            ..super::LocalSnapshotReportPolicy::default()
+        };
+        let path = super::closure_diagnostics::write(&saturated, dir.path(), None, policy)
+            .unwrap()
+            .unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        assert!(bytes.len() <= 512 * 1024);
+        let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let retained = encoded["diagnostics"]["events"].as_array().unwrap().len();
+        assert!((1..64).contains(&retained));
+        assert_eq!(encoded["diagnostics"]["events_omitted"], 64 - retained);
+        let (mut bad, c, _) = closure_diag_rows();
+        bad.truncate(1);
+        for i in 0..100 {
+            let mut row = bad[0].clone();
+            row.id = Uuid::from_u128(0x0104_6030_4300 + i);
+            row.json["processDataSet"]["processInformation"]["quantitativeReference"]["referenceToReferenceFlow"] =
+                serde_json::json!("99");
+            bad.push(row);
+        }
+        let selected = resolve_process_selection(
+            bad,
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap();
+        let report = selected.closure_diagnostics.unwrap();
+        assert_eq!(report.events_observed, 101);
+        assert_eq!(report.events.len(), 64);
+        assert_eq!(report.events_omitted, 37);
+        assert_eq!(
+            report.events[0].stage,
+            super::closure_diagnostics::Stage::ProviderDecision
+        );
+        assert_eq!(
+            report.stage_counts[&super::closure_diagnostics::Stage::ProcessParseRejected],
+            100
+        );
+    }
+
+    #[test]
+    fn closure_diagnostics_file_precedes_current_lcia_gate_failure_and_respects_disabled_mode() {
+        let (rows, c, _) = closure_diag_rows();
+        let selected = resolve_process_selection(
+            rows,
+            false,
+            &[100],
+            None,
+            &[RequestRootProcess::new(c, "01.00.000")],
+            ProviderRule::StrictUniqueProvider,
+            0,
+            None,
+        )
+        .unwrap();
+        let report = selected.closure_diagnostics.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let policy = super::LocalSnapshotReportPolicy {
+            mode: super::LocalSnapshotReportMode::Force,
+            min_free_bytes: 0,
+            ..super::LocalSnapshotReportPolicy::default()
+        };
+        let path = super::closure_diagnostics::write(&report, dir.path(), None, policy)
+            .unwrap()
+            .unwrap();
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("request-root-closure-")
+        );
+        let actor = Uuid::new_v4();
+        let manifest = solver_worker::calculation_evidence::expected_scope_manifest(actor);
+        let scope = ValidatedPublicOwnerDraftScope {
+            actor_user_id: actor,
+            include_user_unassigned_only: false,
+            include_user_review_free_only: false,
+            scope_manifest_sha256: solver_worker::calculation_evidence::canonical_json_sha256(
+                &manifest,
+            )
+            .unwrap(),
+            scope_manifest: manifest,
+            lcia_method_factor_source:
+                solver_worker::calculation_evidence::method_factor_source_contract_fixture(),
+            lcia_factor_coverage_contract:
+                solver_worker::calculation_evidence::expected_factor_coverage_contract(),
+        };
+        let method = MethodSelection {
+            has_lcia: true,
+            method_id: None,
+            method_version: None,
+            method_count: 1,
+            factor_count: 0,
+            source_evidence: None,
+            rows: Vec::new(),
+            static_bundle: None,
+        };
+        assert!(super::ensure_versioned_lcia_coverage_ready(Some(&scope), None, &method).is_err());
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            value["diagnostics"]["events"][0]["failure_reason"],
+            "rule_requires_unique_provider"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let absent = dir.path().join("disabled");
+        let disabled = super::LocalSnapshotReportPolicy {
+            mode: super::LocalSnapshotReportMode::Disabled,
+            ..policy
+        };
+        assert!(
+            super::closure_diagnostics::write(&report, &absent, None, disabled)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!absent.exists());
+    }
+
+    #[test]
+    fn closure_diagnostics_preserves_enabled_hint_failure_and_does_not_enable_hints() {
+        let (mut rows, c, _) = closure_diag_rows();
+        let target = Uuid::from_u128(0x0104_6030_4999);
+        rows[0].json["processDataSet"]["exchanges"]["exchange"][1]["common:other"] = serde_json::json!({"tiangong:defaultProvider":{"@refObjectId":target,"@version":"01.00.000"}});
+        let roots = [RequestRootProcess::new(c, "01.00.000")];
+        let enabled = super::resolve_process_selection_with_options(
+            rows.clone(),
+            false,
+            &[100],
+            None,
+            &roots,
+            ProviderRule::SplitEqual,
+            0,
+            None,
+            None,
+            &super::ProviderLineageIndex::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(enabled.processes.len(), 1);
+        let event = &enabled.closure_diagnostics.as_ref().unwrap().events[0];
+        assert_eq!(
+            event.failure_reason,
+            Some(CompiledProviderFailureReason::ExplicitProviderMissing)
+        );
+        assert_eq!(event.sign_eligible_process_count, None);
+        assert_eq!(event.lineage_accepted_process_count, None);
+        let disabled = super::resolve_process_selection_with_options(
+            rows,
+            false,
+            &[100],
+            None,
+            &roots,
+            ProviderRule::SplitEqual,
+            0,
+            None,
+            None,
+            &super::ProviderLineageIndex::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(disabled.processes.len(), 3);
+        assert!(
+            disabled
+                .closure_diagnostics
+                .unwrap()
+                .events
+                .iter()
+                .all(|e| e.failure_reason
+                    != Some(CompiledProviderFailureReason::ExplicitProviderMissing))
+        );
+    }
+
+    #[test]
+    fn closure_diagnostics_are_deterministic_and_retained_separately_from_readiness() {
+        let (rows, c, _) = closure_diag_rows();
+        let roots = [RequestRootProcess::new(c, "01.00.000")];
+        let run = || {
+            resolve_process_selection(
+                rows.clone(),
+                false,
+                &[100],
+                None,
+                &roots,
+                ProviderRule::StrictUniqueProvider,
+                0,
+                None,
+            )
+            .unwrap()
+            .closure_diagnostics
+            .unwrap()
+        };
+        let report = run();
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::to_value(run()).unwrap()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let policy = super::LocalSnapshotReportPolicy {
+            mode: super::LocalSnapshotReportMode::Force,
+            min_free_bytes: 0,
+            max_files: 2,
+            ..super::LocalSnapshotReportPolicy::default()
+        };
+        let mut paths = Vec::new();
+        for _ in 0..3 {
+            paths.push(
+                super::closure_diagnostics::write(&report, dir.path(), None, policy)
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert_ne!(paths[0], paths[1]);
+        assert_ne!(paths[1], paths[2]);
+        let guarded = super::LocalSnapshotReportPolicy {
+            mode: super::LocalSnapshotReportMode::Guarded,
+            min_free_bytes: u64::MAX,
+            ..policy
+        };
+        assert!(
+            super::closure_diagnostics::write(&report, dir.path(), None, guarded)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
