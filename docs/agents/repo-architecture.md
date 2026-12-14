@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. Recorded signed readiness checks before any finite solve is accepted."
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. Documented the JSON precision rule for numeric snapshot and source payloads."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -103,6 +103,10 @@ Keep these constraints in mind before editing `crates/solver-core/**` or worker 
 - If a change affects factorization reuse, provider matching, or snapshot payload shape, review worker and persistence paths together.
 - `solve_all_unit` treats Calculation Bundle partitions plus manifest as the complete result. Optional presentation exports are independent explicit jobs and never gate readiness. Its query artifact is a bounded deterministic chunk index, while the retained HDF5 result row is only a compatibility descriptor; neither path may reconstruct a process-by-impact `h_matrix`.
 - The factorization cache accounts retained CSC capacities plus UMFPACK's workload-reported symbolic/numeric object sizes, enforces a hard byte capacity with deterministic LRU eviction, and releases invalidated entries immediately. Pre-factorization admission uses deployment-tuned fill-in headroom and must not be described as input-independent constant memory.
+
+## JSON number decoding
+
+The shared `serde_json` configuration enables `float_roundtrip` for finite binary64 values. A snapshot HDF5 file contains serialized JSON envelope bytes. Its file checksum protects those bytes, while the reader must also recover the same numerical coefficients. Source-closure documents retain their original hash check after decoding. Study keeps its separate bounded parser and duplicate-key checks. Numeric JSON tokens, quoted strings and explicit binary arrays have different input paths. The calculation descriptor binds `json_number_policy` so earlier inputs cannot be mistaken for current computation.
 
 ## Signed readiness check
 

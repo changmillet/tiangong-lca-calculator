@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. 明确有符号对角检查的阻断条件和诊断可见性。队列与证书绑定维持原协议。"
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. 记录计算身份和数值解码规则。来源摘要、历史下载和授权边界保持不变。"
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -70,6 +70,7 @@ ownership to consumers.
 
 ## 1. 范围与原则
 
+- `json_number_policy = binary64-roundtrip.v1`。快照的 HDF5 文件内含 JSON 数值载荷。来源文件通过字节校验后，还必须按能保留二进制双精度值的规则解码。来源文档的原始摘要仍须匹配。新计算要求匹配新指纹，既有归档和历史下载保留原身份。
 - `solver_semantics = sparse-signed-flow-balance.v3`。新快照组装及普通求解、就绪和审核探测在稀疏矩阵中保留有限的非零系数。合并重复项后仅剔除精确零。生成方向覆盖报告与否不改变数值。供应平衡的正负净额容差、奇异性检查和诊断阈值保持不变。旧指纹的产物可供历史读取，新计算和快照复用要求当前指纹。
 - 数值核心固定为 `M = I - A`，只解 `M x = y`。
 - `snapshot_builder` 对 elementary flow 的 `B` 采用 `gross` 口径（`Input/Output` 均按原始 `amount` 入模，不做方向符号翻转），并以 `(flow_id, flow_version, exchangeDirection)` 对齐 `B` 行轴与 `C` 列轴（`biosphere_axis_policy = flow-version-direction-v1`），避免不同方向基本流错误特征化或双向流整列清零。

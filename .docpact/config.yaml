@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: "2026-12-15"
-lastReviewedCommit: "f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5"
-lastReviewedNote: "Worker #386. Route the signed diagonal helper to the readiness contract."
+lastReviewedCommit: "41300d08181d7f9df4bae8cf1d676a6fda08f0f8"
+lastReviewedNote: "Worker #282. Verified routing for the shared JSON policy and numerical identity without a crate version change."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.

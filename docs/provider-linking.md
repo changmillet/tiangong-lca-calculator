@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. 保留有符号自环贡献和原始绝对值计数，补充路由后净对角的独立检查。"
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. 更新数值解析身份，保留既有供应选择和分配策略。"
 related:
   - docs/provider-linking.en.md
   - docs/rfc-explicit-provider-and-multi-output.md

@@ -34,8 +34,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. Documented signed diagonal metrics, independent guard, compatibility and bounded evidence."
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. 明确矩阵数值的二进制双精度往返要求，保留报告格式及阈值。"
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -72,6 +72,8 @@ Provider-link 的运行时决策顺序由 `docs/provider-linking.md` 维护。�
 - `compiled_graph`（可选）：fresh build 时包含以 `(Flow UUID, resolved version)` 标识的技术/报告流以及以 `(Flow UUID, resolved version, exchangeDirection)` 标识的基本流（additive `CompiledFlow.direction`）、`reference_ports`、`balance_resolutions`、`unresolved_balances`，以及兼容的 provider decision projection（含受控避免负荷候选标记 `accepted_avoided_burden_reference` / `rejected_opposite_sign_avoided_burden_reference`）。没有该字段时仍可验证 coverage/compute，但逐边解释证据会为空。
 - `lcia_factor_coverage`（可选 additive `LciaFactorCoverageCounts`）：fresh build 启用 LCIA 且存在基本流观测时传入，用于区分致命覆盖缺陷（`unsupported_direction > 0`、`invalid > 0`）与正常无特征化因子基本流（`unmatched > 0`）。
 - `policy`: provider write percentage、unmatched / unresolved provider 容忍度、singular risk、LCIA factor、factorization 和 negative LCIA anomaly 策略。
+
+JSON 输入中的有限双精度数值必须保留写出时的浮点位。文件摘要用于确认原始输入，数值往返测试用于验证解码。两项校验分别执行。数值读取策略已进入计算身份，历史证据和旧报告仍按原身份解释。
 
 ## 路由后净对角检查
 

@@ -28,8 +28,8 @@ checkPaths:
   - docs/agents/contracts/scope-closure-provider-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-owned-result.v1.schema.json
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. Documented bounded signed diagonal findings and redaction within the unchanged discovery transport."
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. The opaque calculation identity changes. File partitions, publication fences and logical hashing rules are unchanged."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

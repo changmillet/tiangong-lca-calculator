@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/worker_jobs.rs
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. No new portal projections or historical package rewrites are part of the provider-volume parser change."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. Projection framing and stored hash checks remain intact. Source decoding preserves binary64 values."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

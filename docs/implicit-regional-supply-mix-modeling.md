@@ -26,8 +26,8 @@ checkPaths:
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. 供应份额仍按原规则计算。核对分摊前后的自供比例。"
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. 供应组合仍沿用原有规则。数值读取统一使用可往返的二进制双精度策略。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

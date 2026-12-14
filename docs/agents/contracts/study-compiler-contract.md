@@ -18,9 +18,9 @@ checkPaths:
   - crates/solver-worker/src/bin/study_compile.rs
   - crates/solver-worker/src/bin/model_calculate.rs
   - docs/agents/contracts/study-compiler-contract.md
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: 187105274adc77d14bd7ccfdc659b19e1612ee1d
-lastReviewedNote: "Worker #428. Prepared inputs carrying the preceding opaque calculation reference are rejected. Study arithmetic, pins and historical artifacts are unchanged."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. Preserved the bounded Study token parser. Prepared inputs must match the current shared calculation identity."
 related:
   - study-p0-calculation-profile.md
   - ../repo-validation.md
@@ -87,6 +87,8 @@ impacts and must not silently disappear. The Study compiler/profile continues to
 solves also select exact-zero storage as of solver semantics v3. Study arithmetic
 is unchanged. A prepared input binds the shared calculation fingerprint and
 must be regenerated when that identity changes.
+
+The shared calculation reference now includes `json_number_policy = binary64-roundtrip.v1`. Regenerate prepared inputs for the current calculation identity. Study retains its own lexical number handling, duplicate-key checks and input limits. Never rewrite a historical Run or its attached evidence to match the new fingerprint.
 
 The existing allocation resolver validates declarations and fractions. A view's
 pivot never receives allocation. Explicit/sparse zero remain zero. Undeclared

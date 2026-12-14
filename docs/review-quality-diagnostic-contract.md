@@ -29,8 +29,8 @@ checkPaths:
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: f93b7c680662f4c0baf11f6d92c4bf7b982b4aa5
-lastReviewedNote: "Worker #386. A numerical readiness finding retains the existing informational review boundary. It is not a new workflow gate."
+lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedNote: "Worker #282. Review status remains informational. Its numerical inputs use the shared binary64 policy."
 related:
   - AGENTS.md
   - .docpact/config.yaml

@@ -4,6 +4,9 @@ use std::sync::OnceLock;
 pub const DEFAULT_PROVIDER_LINEAGE_POLICY: &str = "volume-lineage-evidence-v2";
 pub const ANNUAL_VOLUME_POLICY: &str = "explicit-missing-volume.v1";
 pub const BIOSPHERE_AXIS_POLICY: &str = "flow-version-direction-v1";
+// Snapshot HDF5 stores a JSON envelope. Its binary64 decode policy affects
+// live matrix coefficients even when the registered object bytes are intact.
+pub const JSON_NUMBER_POLICY: &str = "binary64-roundtrip.v1";
 pub const SOLVER_SEMANTICS_VERSION: &str = "sparse-signed-flow-balance.v3";
 
 /// Ordinary solves and their readiness probes must use the same matrix policy.
@@ -34,6 +37,7 @@ pub fn descriptor() -> String {
         "default_provider_lineage_policy": DEFAULT_PROVIDER_LINEAGE_POLICY,
         "annual_volume_policy": ANNUAL_VOLUME_POLICY,
         "biosphere_axis_policy": BIOSPHERE_AXIS_POLICY,
+        "json_number_policy": JSON_NUMBER_POLICY,
         "solver_semantics": SOLVER_SEMANTICS_VERSION
     }).to_string()
 }
@@ -125,6 +129,13 @@ mod tests {
         );
         assert_eq!(value["biosphere_axis_policy"], super::BIOSPHERE_AXIS_POLICY);
         assert_eq!(value["solver_semantics"], super::SOLVER_SEMANTICS_VERSION);
+        assert_eq!(value["json_number_policy"], super::JSON_NUMBER_POLICY);
+        assert!(
+            super::ensure_current(Some(
+                "a04ab5d9c5dbc475825e5149b2ba13c835552d1d7b7435e28b5ab379e4670567"
+            ))
+            .is_err()
+        );
         assert_ne!(
             super::fingerprint(),
             "6eeab56848fd76adc35c821825c3a0706cd5a854841f511ff50d6029ff12de36"
