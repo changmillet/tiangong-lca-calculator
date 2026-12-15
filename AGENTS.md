@@ -45,8 +45,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
-lastReviewedNote: "Worker #304. Confirmed the boundary between private local evidence and numerical or published results."
+lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md
@@ -122,6 +122,8 @@ Read in this order:
 5. `README.md` only when you need longer setup or operator-facing context
 
 Do not start from the root workspace or the edge repo if the change is really about compute truth.
+
+For explicit historical correction production, use [the historical producer contract](docs/agents/contracts/historical-result-production-contract.md). Its admitted frozen-input path has an independent executable identity and no implicit queue, active-snapshot, upload or database authority.
 
 ## Operational Pointers
 

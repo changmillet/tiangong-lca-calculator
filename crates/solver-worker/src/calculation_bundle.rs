@@ -855,7 +855,27 @@ impl CalculationBundleWriter {
         Ok(())
     }
 
-    pub fn finish(mut self) -> anyhow::Result<BuiltCalculationBundle> {
+    pub fn finish(self) -> anyhow::Result<BuiltCalculationBundle> {
+        self.finish_with_source(None)
+    }
+
+    /// Historical generation preserves the source-bound method material of its original job.
+    /// The ordinary producer continues to use its current pinned source.
+    pub fn finish_for_historical_source(
+        self,
+        source: crate::historical_correction::method_source::BoundMethodSet,
+    ) -> anyhow::Result<BuiltCalculationBundle> {
+        anyhow::ensure!(
+            source.method_count() == self.impacts.len(),
+            "historical_method_count"
+        );
+        self.finish_with_source(Some(source.into_value()))
+    }
+
+    fn finish_with_source(
+        mut self,
+        historical_method_set: Option<Value>,
+    ) -> anyhow::Result<BuiltCalculationBundle> {
         let expected_chunk_starts = (0..self.processes.len())
             .step_by(CALCULATION_BUNDLE_CHUNK_PROCESS_COUNT)
             .collect::<BTreeSet<_>>();
@@ -898,15 +918,17 @@ impl CalculationBundleWriter {
                 impact_count,
             },
             solver: calculation_solver_contract(&self.config),
-            method_set: json!({
-                "schemaVersion": "lcia.static_cache_bundle.v1",
-                "bundleVersion": RELEASE_BUNDLE_VERSION,
-                "methodCount": RELEASE_METHOD_COUNT,
-                "rawManifestSha256": RELEASE_BUNDLE_MANIFEST_SHA256,
-                "sourceSnapshotSha256": RELEASE_SOURCE_SNAPSHOT_SHA256,
-                "methodManifestSha256": RELEASE_METHOD_MANIFEST_SHA256,
-                "methodIdentityManifestSha256": RELEASE_METHOD_IDENTITY_MANIFEST_SHA256,
-                "factorManifestSha256": RELEASE_FACTOR_MANIFEST_SHA256,
+            method_set: historical_method_set.unwrap_or_else(|| {
+                json!({
+                    "schemaVersion": "lcia.static_cache_bundle.v1",
+                    "bundleVersion": RELEASE_BUNDLE_VERSION,
+                    "methodCount": RELEASE_METHOD_COUNT,
+                    "rawManifestSha256": RELEASE_BUNDLE_MANIFEST_SHA256,
+                    "sourceSnapshotSha256": RELEASE_SOURCE_SNAPSHOT_SHA256,
+                    "methodManifestSha256": RELEASE_METHOD_MANIFEST_SHA256,
+                    "methodIdentityManifestSha256": RELEASE_METHOD_IDENTITY_MANIFEST_SHA256,
+                    "factorManifestSha256": RELEASE_FACTOR_MANIFEST_SHA256,
+                })
             }),
             artifacts: self
                 .artifacts
@@ -2257,7 +2279,9 @@ fn source_dataset_path(dataset: &CompiledReleaseSourceDataset) -> String {
     )
 }
 
-fn validate_source_datasets(release_evidence: &CompiledReleaseEvidence) -> anyhow::Result<()> {
+pub(crate) fn validate_source_datasets(
+    release_evidence: &CompiledReleaseEvidence,
+) -> anyhow::Result<()> {
     if release_evidence.source_datasets.is_empty() {
         return Err(anyhow::anyhow!(
             "snapshot lacks frozen source closure evidence; rebuild the snapshot"

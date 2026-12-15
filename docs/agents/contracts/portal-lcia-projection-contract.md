@@ -26,8 +26,8 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Verified the projection identity boundary. This change does not introduce a multi-version UUID axis."
+lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

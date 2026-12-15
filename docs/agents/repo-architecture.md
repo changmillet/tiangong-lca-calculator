@@ -37,8 +37,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
-lastReviewedNote: "Worker #304. Documented observation after admission, before candidate pruning, and local file handling."
+lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -342,3 +342,7 @@ The `snapshot_builder --provider-impact-input` entry runs native provider select
 The local diagnostic accepts either the original bounded JSON input or a framed stream with explicit document, model and overlay counts. Both use the same source validation and two native matrix assemblies. The framed writer serializes the complete evidence of each phase before releasing copied document bodies. Its bounded summary binds the remaining records by byte length and digest. The consumer owns any authenticated directory checks and verification against the complete reviewed file.
 
 The provider-impact entry selects its dedicated argument parser from raw argv before parsing online environment-backed options. Frozen source reads use the compiled source-closure byte limit. Database-backed snapshot reads retain deployment-selected limits through the same source boundary.
+
+## Historical result materialization
+
+`historical_result_producer` and `historical_correction` own explicit byte-bound historical operator replay and source-bound method material. They use a dedicated executable descriptor and retain original source selection and compilation policies. The ordinary Worker calculation contract is unchanged. The [historical producer contract](contracts/historical-result-production-contract.md) owns input and file semantics.

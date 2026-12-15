@@ -42,8 +42,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
-lastReviewedNote: "Worker #304. Added paired membership, privacy, failure, retention and file size checks."
+lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -904,3 +904,7 @@ For frozen provider-impact transport, the CLI test compares the full lineage and
 The elementary-only CLI case keeps one normalized reference Process and an elementary exchange. Both phases must retain the reported zero percentage and the no-input warning, with unchanged offline scope. The readiness unit check rejects using this exception with missing or inconsistent graph evidence. Unmatched positive-denominator cases must continue to fail under the closed policy.
 
 The public provider-impact command regression supplies invalid online parser values and a one-byte online source-closure budget while requiring successful byte-identical offline reports. A separate online invocation must still reject an invalid environment-backed setting. These subprocess checks preserve the online configuration contract and catch environment-sensitive frozen execution.
+
+## Historical producer qualification
+
+Run `cargo test -p solver-worker --lib historical_correction`, ordinary bundle regression tests, the canonical baseline, all-target/all-feature Clippy and formatting. Qualify the actual CLI with a private admitted single/all-unit pair and source/path/identity substitutions. Use `--offline-verification` for local engineering proof and retain its explicit production-ineligible fingerprint. A Linux x86_64 release binary, corresponding source and actual target runtime require separate qualification under the [historical contract](contracts/historical-result-production-contract.md). Do not repeat unchanged full numerical investigations.
