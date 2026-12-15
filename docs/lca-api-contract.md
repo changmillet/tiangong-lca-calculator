@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-15
-lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
-lastReviewedNote: "Worker #304. The optional local diagnosis creates no new public or authenticated response field."
+lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -838,3 +838,7 @@ server expiry/reclaim policy. No process-wide restart watchdog is introduced.
 ## Study owned task adapter
 
 [Study runtime contract](agents/contracts/study-runtime-contract.md) defines the existing `worker_jobs` calculator handlers for source acquisition, preparation and Run. Successful domain callbacks already commit the generic `lca.study-job-receipt.v1` minimal receipt; numeric/source data remains in verified private artifacts. Actor/lease/disclosure authority is Database/Edge-owned, not asserted compiler JSON. Local monotonic deadlines never veto DB-authoritative leases using host UTC.
+
+## 显式历史结果生成
+
+独立的 `historical_result_producer` 接受经协调器准入的准确历史字节和原始需求，以原供应矩阵和有序身份生成新的本地候选文件。它使用独立执行描述，不向普通队列提交任务，不修改活跃快照、计算契约或数据库。文件发布、原件保留和正式更正仍走各自受控路径。详见[历史生产契约](agents/contracts/historical-result-production-contract.md)。

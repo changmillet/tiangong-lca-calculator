@@ -1,8 +1,8 @@
 version: 1
 layout: repo
-lastReviewedAt: "2026-12-15"
-lastReviewedCommit: "4a1904dab14b41cee732a91c63a682b206080907"
-lastReviewedNote: "Worker #304. Bind local closure evidence and retention helpers to provider and readiness review."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 
 # Keep deterministic governance facts here.
 # AGENTS.md remains the repo contract entrypoint.
@@ -14,6 +14,7 @@ catalog:
       canonicalRepo: tiangong-lca/worker
       entryDoc: AGENTS.md
       workflowDocs:
+        - docs/agents/contracts/historical-result-production-contract.md
         - docs/agents/model-runtime-release.md
         - docs/agents/repo-validation.md
         - docs/agents/repo-architecture.md
@@ -934,3 +935,24 @@ rules:
       - path: docs/agents/repo-validation.md
         mode: review_or_update
     reason: Public Model packages require native execution proof and corresponding source tied to the exact release source.
+
+  - id: historical-result-production
+    scope: repo
+    repo: worker
+    triggers:
+      - path: crates/solver-worker/src/historical_correction.rs
+        kind: historical-producer
+      - path: crates/solver-worker/src/historical_correction/**
+        kind: historical-producer
+      - path: crates/solver-worker/src/bin/historical_result_producer.rs
+        kind: historical-producer
+      - path: docs/agents/contracts/historical-result-production-contract.md
+        kind: historical-contract
+    requiredDocs:
+      - path: docs/agents/contracts/historical-result-production-contract.md
+        mode: review_or_update
+      - path: docs/lca-api-contract.md
+        mode: review_or_update
+      - path: docs/agents/repo-validation.md
+        mode: review_or_update
+    reason: Historical generation keeps admitted frozen inputs and executable identity separate from ordinary computation and publication.
