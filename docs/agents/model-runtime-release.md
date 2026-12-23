@@ -16,8 +16,8 @@ checkPaths:
   - scripts/collect_model_release_sources.py
   - scripts/verify_model_release_assets.py
   - scripts/package_model_runtime.py
-lastReviewedAt: 2026-11-13
-lastReviewedCommit: 28c170608d5a1cac46d0f16365ab40cf9a87be86
+lastReviewedAt: 2026-12-23
+lastReviewedCommit: fe31d43a7b496a4c4d35f4bedac027b9a1c4ef5e
 related:
   - repo-validation.md
   - contracts/study-compiler-contract.md
@@ -38,8 +38,11 @@ the single publication job can create `model-runtime-v<version>`.
 
 Each native job builds with Cargo’s optimized release profile and packages its
 own binary, native dependencies and the pinned LCIA
-cache, removes developer library search paths, extracts the package into a new
-directory and checks independent numerical expectations of 21 and 42. These are
+cache, generates the deterministic derived index (`lciamethods/factors.idx.v1`,
+bound to `RELEASE_FACTOR_INDEX_SHA256`), verifies both the full archive and the
+index (`--check --verify-full`), removes developer library search paths, extracts
+the package into a new directory and checks independent numerical expectations of
+21 and 42. These are
 synthetic two-process qualification cases using actual factors, not scientific
 validation of a user's research. A failed platform prevents the entire release.
 

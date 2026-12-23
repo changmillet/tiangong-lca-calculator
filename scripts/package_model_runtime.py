@@ -152,11 +152,22 @@ def publish(package, output):
 
 def check_engine(engine, cache, work):
     response = subprocess.run(
-        [str(engine), "--check", "--static-cache", str(cache)],
+        [str(engine), "--check", "--verify-full", "--static-cache", str(cache)],
         capture_output=True, text=True, encoding="utf-8", timeout=120,
         cwd=work, env=runtime_environment())
     if response.returncode:
         raise ValueError(f"Packaged engine self-check failed ({response.returncode}): "
+                         f"{response.stdout} {response.stderr}")
+    return json.loads(response.stdout)
+
+
+def build_index(engine, cache, work):
+    response = subprocess.run(
+        [str(engine), "--build-index", "--static-cache", str(cache)],
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
+        cwd=work, env=runtime_environment())
+    if response.returncode:
+        raise ValueError(f"Packaged factor index build failed ({response.returncode}): "
                          f"{response.stdout} {response.stderr}")
     return json.loads(response.stdout)
 
@@ -197,14 +208,26 @@ def main():
             destination = root / "cache" / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(args.static_cache / name, destination)
-        # The real native loader checks the complete method/cache contract before packaging.
+        # Build the deterministic derived index first, then verify both the full archive and index.
+        index_receipt = build_index(engine, root / "cache", work)
+        if index_receipt.get("status") != "indexed":
+            raise ValueError("Engine did not produce the derived LCIA factor index")
+        if not (root / "cache/lciamethods/factors.idx.v1").is_file():
+            raise ValueError("Derived LCIA factor index file is missing after build")
         capability = check_engine(engine, root / "cache", work)
-        if capability.get("status") != "ready" or capability.get("characterization") != "method-defined-sparse":
-            raise ValueError("Engine lacks the required local Model capability")
+        if (
+            capability.get("status") != "ready"
+            or capability.get("characterization") != "method-defined-sparse"
+            or capability.get("indexed") is not True
+            or capability.get("verifiedFull") is not True
+        ):
+            raise ValueError("Engine lacks the required verified local Model capability")
         package = work / "package"
         package.mkdir()
         output = package / "runtime.tar.gz"
         files = archive(root, output)
+        if not any(entry["path"] == "cache/lciamethods/factors.idx.v1" for entry in files):
+            raise ValueError("Packaged archive is missing cache/lciamethods/factors.idx.v1")
         (package / "manifest.json").write_text(json.dumps(dict(
             schema="lca.model-runtime-package.v1", platform=host,
             engineVersion=capability["engineVersion"], files=files,

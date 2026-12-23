@@ -44,8 +44,8 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedAt: 2026-12-23
+lastReviewedCommit: fe31d43a7b496a4c4d35f4bedac027b9a1c4ef5e
 lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - .docpact/config.yaml

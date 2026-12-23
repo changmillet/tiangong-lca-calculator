@@ -1,15 +1,36 @@
 //! Standalone local Model calculation. No server credentials, queue or provider discovery.
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context as _, ensure};
 use clap::Parser;
+use rayon::prelude::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use solver_worker::{
-    static_lcia_cache::{TrustedStaticCacheSource, load_verified_static_lcia_bundle},
+    static_lcia_cache::{
+        load_verified_static_lcia_bundle_dir, load_verified_static_lcia_methods_dir,
+        read_regular_file_bounded, verify_static_lcia_metadata_dir,
+    },
+    static_lcia_index::{verify_static_lcia_index_if_present, write_static_lcia_index},
     study::{
         VerifiedMethods, artifact_bytes,
         local::{self, ModelInput},
     },
 };
-use std::path::PathBuf;
+use uuid::Uuid;
+
+const BATCH_SCHEMA_VERSION: &str = "lca.model-batch-input.v1";
+const MAX_BATCH_ITEMS: usize = 1024;
+const MAX_BATCH_JOBS: usize = 64;
+const MAX_BATCH_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_BATCH_TOTAL_INPUT_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_SINGLE_INPUT_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Parser)]
+#[allow(clippy::struct_excessive_bools)]
 #[command(
     version,
     about = "Calculate a complete local Model input without database or queue access"
@@ -18,93 +39,510 @@ struct Args {
     #[arg(long)]
     input: Option<PathBuf>,
     #[arg(long)]
+    batch: Option<PathBuf>,
+    #[arg(long)]
+    jobs: Option<usize>,
+    #[arg(long)]
     static_cache: Option<PathBuf>,
     #[arg(long)]
     output_dir: Option<PathBuf>,
     #[arg(long)]
     check: bool,
     #[arg(long)]
+    verify_full: bool,
+    #[arg(long)]
+    build_index: bool,
+    #[arg(long)]
     describe: bool,
     #[arg(long, default_value_t = 4 * 1024 * 1024)]
     max_input_bytes: u64,
 }
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let args = Args::parse();
-    anyhow::ensure!(!(args.check && args.describe), "local_mode_conflict");
-    if args.describe {
-        anyhow::ensure!(
-            args.input.is_none() && args.output_dir.is_none() && args.static_cache.is_none(),
-            "local_mode_conflict"
-        );
-        println!(
-            "{}",
-            serde_json::json!({"schemaVersion":1,"engine":"tiangong-native","engineVersion":env!("CARGO_PKG_VERSION"),"profile":local::PROFILE,"inputSchema":"lca.model-input.v1","characterization":"method-defined-sparse","limits":local::LocalLimits::default()})
-        );
-        return Ok(());
-    }
-    let input = if args.check {
-        anyhow::ensure!(
-            args.input.is_none() && args.output_dir.is_none(),
-            "local_mode_conflict"
-        );
-        None
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BatchManifest {
+    schema_version: String,
+    items: Vec<BatchItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BatchItem {
+    id: String,
+    input: PathBuf,
+    output_dir: PathBuf,
+    max_input_bytes: Option<u64>,
+}
+
+struct ResolvedBatchItem {
+    id: String,
+    input_path: PathBuf,
+    output_dir: PathBuf,
+    max_input_bytes: u64,
+}
+
+enum PreparedBatchItem {
+    Ready {
+        id: String,
+        bytes: Vec<u8>,
+        input: Box<ModelInput>,
+        output_dir: PathBuf,
+    },
+    Failed {
+        id: String,
+        output_dir: PathBuf,
+        error: String,
+    },
+}
+
+fn capabilities() -> Value {
+    json!({
+        "batch": true,
+        "indexedCache": true,
+        "verifyFull": true,
+    })
+}
+
+fn path_display(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn resolve_relative(base_dir: &Path, target: &Path) -> PathBuf {
+    if target.is_absolute() {
+        target.to_path_buf()
     } else {
-        let input_path = args
-            .input
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("local_input_required"))?;
-        let output_dir = args
-            .output_dir
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("local_output_required"))?;
-        anyhow::ensure!(!output_dir.exists(), "local_output_exists");
-        anyhow::ensure!(
-            std::fs::metadata(&input_path)?.len() <= args.max_input_bytes,
-            "local_input_bytes_limit"
-        );
-        let bytes = std::fs::read(&input_path)?;
-        anyhow::ensure!(
-            u64::try_from(bytes.len())? <= args.max_input_bytes,
-            "local_input_bytes_limit"
-        );
-        let input: ModelInput = solver_worker::study::json::from_slice(&bytes)?;
-        input.limits.bounds()?;
-        Some((bytes, input, output_dir))
+        base_dir.join(target)
+    }
+}
+
+fn load_model_input(
+    input_path: &Path,
+    max_input_bytes: u64,
+) -> anyhow::Result<(Vec<u8>, ModelInput)> {
+    ensure!(max_input_bytes > 0, "local_input_bytes_limit");
+    let effective_limit = max_input_bytes.min(MAX_SINGLE_INPUT_BYTES);
+    let bytes = read_regular_file_bounded(input_path, effective_limit, None, false)
+        .map_err(|_| anyhow::anyhow!("local_input_bytes_limit"))?;
+    let input: ModelInput = solver_worker::study::json::from_slice(&bytes)?;
+    input.limits.bounds()?;
+    Ok((bytes, input))
+}
+
+fn parse_item_methods(input: &ModelInput) -> anyhow::Result<Vec<Uuid>> {
+    let mut ids = Vec::with_capacity(input.methods.len());
+    for method in &input.methods {
+        ids.push(Uuid::parse_str(&method.id).context("study_exact_method_missing")?);
+    }
+    Ok(ids)
+}
+
+fn canonicalize_output_target(path: &Path) -> anyhow::Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
     };
-    let cache_directory = args
-        .static_cache
-        .ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
-    let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
-    let cache = load_verified_static_lcia_bundle(
-        &TrustedStaticCacheSource::Directory(cache_directory),
-        &request,
-    )
-    .await?;
-    if args.check {
+    let mut existing = absolute.as_path();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent;
+    }
+    let mut resolved = if existing.as_os_str().is_empty() {
+        std::env::current_dir()?
+    } else {
+        std::fs::canonicalize(existing)?
+    };
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        resolved = PathBuf::from(resolved.to_string_lossy().to_lowercase());
+    }
+    Ok(resolved)
+}
+
+fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    let mode_count = usize::from(args.describe)
+        + usize::from(args.check)
+        + usize::from(args.build_index)
+        + usize::from(args.batch.is_some())
+        + usize::from(args.input.is_some());
+    ensure!(mode_count <= 1, "local_mode_conflict");
+    ensure!(!args.verify_full || args.check, "local_mode_conflict");
+    ensure!(
+        args.jobs.is_none() || args.batch.is_some(),
+        "local_mode_conflict"
+    );
+
+    if args.describe {
+        ensure!(
+            args.output_dir.is_none() && args.static_cache.is_none(),
+            "local_mode_conflict"
+        );
         println!(
             "{}",
-            serde_json::json!({"schemaVersion":1,"status":"ready","engine":"tiangong-native","engineVersion":env!("CARGO_PKG_VERSION"),"profile":local::PROFILE,"inputSchema":"lca.model-input.v1","characterization":"method-defined-sparse","methodCount":cache.methods.len(),"limits":local::LocalLimits::default()})
+            json!({
+                "schemaVersion": 1,
+                "engine": "tiangong-native",
+                "engineVersion": env!("CARGO_PKG_VERSION"),
+                "profile": local::PROFILE,
+                "inputSchema": "lca.model-input.v1",
+                "characterization": "method-defined-sparse",
+                "capabilities": capabilities(),
+                "limits": local::LocalLimits::default()
+            })
         );
         return Ok(());
     }
-    let (bytes, input, output_dir) =
-        input.ok_or_else(|| anyhow::anyhow!("local_input_required"))?;
-    let methods = VerifiedMethods::from_static(&cache, &input.methods)?;
-    let prepared = local::prepare(&bytes, &input, &methods)?;
-    let result = local::execute(&prepared)?;
-    write_run(&output_dir, &bytes, &input, &prepared, &result)?;
+
+    if args.check {
+        ensure!(args.output_dir.is_none(), "local_mode_conflict");
+        return run_check(args.static_cache, args.verify_full);
+    }
+
+    if args.build_index {
+        ensure!(args.output_dir.is_none(), "local_mode_conflict");
+        return run_build_index(args.static_cache);
+    }
+
+    if let Some(batch_path) = args.batch {
+        ensure!(args.output_dir.is_none(), "local_mode_conflict");
+        let jobs = args.jobs.unwrap_or(1);
+        ensure!((1..=MAX_BATCH_JOBS).contains(&jobs), "local_jobs_invalid");
+        return run_batch(&batch_path, args.static_cache, args.max_input_bytes, jobs);
+    }
+
+    run_single(
+        args.input,
+        args.output_dir,
+        args.static_cache,
+        args.max_input_bytes,
+    )
+}
+
+fn run_check(cache_opt: Option<PathBuf>, verify_full: bool) -> anyhow::Result<()> {
+    let cache_directory =
+        cache_opt.ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
+    let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
+    let meta = verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+    let method_count = if verify_full {
+        load_verified_static_lcia_bundle_dir(&cache_directory, &request)?
+            .methods
+            .len()
+    } else {
+        meta.methods.len()
+    };
+    let indexed = verify_static_lcia_index_if_present(
+        &cache_directory,
+        &meta.source_evidence.bundle_manifest_sha256,
+        &meta.manifest,
+    )?;
+    println!(
+        "{}",
+        json!({
+            "schemaVersion": 1,
+            "status": "ready",
+            "engine": "tiangong-native",
+            "engineVersion": env!("CARGO_PKG_VERSION"),
+            "profile": local::PROFILE,
+            "inputSchema": "lca.model-input.v1",
+            "characterization": "method-defined-sparse",
+            "methodCount": method_count,
+            "indexed": indexed,
+            "verifiedFull": verify_full,
+            "capabilities": capabilities(),
+            "limits": local::LocalLimits::default()
+        })
+    );
     Ok(())
 }
 
-fn write_run(
-    output_dir: &std::path::Path,
+fn run_build_index(cache_opt: Option<PathBuf>) -> anyhow::Result<()> {
+    let cache_directory =
+        cache_opt.ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
+    let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
+    let meta = verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+    let cache = load_verified_static_lcia_bundle_dir(&cache_directory, &request)?;
+    let index_path = write_static_lcia_index(&cache_directory, &cache, &meta.manifest)?;
+    let factor_count: usize = cache.factors_by_method.values().map(Vec::len).sum();
+    println!(
+        "{}",
+        json!({
+            "schemaVersion": 1,
+            "status": "indexed",
+            "engine": "tiangong-native",
+            "engineVersion": env!("CARGO_PKG_VERSION"),
+            "profile": local::PROFILE,
+            "indexPath": path_display(&index_path),
+            "methodCount": cache.methods.len(),
+            "factorCount": factor_count,
+            "capabilities": capabilities(),
+        })
+    );
+    Ok(())
+}
+
+fn run_single(
+    input_opt: Option<PathBuf>,
+    output_opt: Option<PathBuf>,
+    cache_opt: Option<PathBuf>,
+    max_input_bytes: u64,
+) -> anyhow::Result<()> {
+    let input_path = input_opt.ok_or_else(|| anyhow::anyhow!("local_input_required"))?;
+    let output_dir = output_opt.ok_or_else(|| anyhow::anyhow!("local_output_required"))?;
+    ensure!(!output_dir.exists(), "local_output_exists");
+    let (bytes, input) = load_model_input(&input_path, max_input_bytes)?;
+    let needed_methods: BTreeSet<Uuid> = parse_item_methods(&input)?.into_iter().collect();
+    let cache_directory =
+        cache_opt.ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
+    let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
+    let cache = load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed_methods)?;
+    let methods = VerifiedMethods::from_static(&cache, &input.methods)?;
+    let prepared = local::prepare(&bytes, &input, &methods)?;
+    let result = local::execute(&prepared)?;
+    let summary = write_run_files(&output_dir, &bytes, &input, &prepared, &result)?;
+    println!("{summary}");
+    Ok(())
+}
+
+fn load_batch_items(
+    batch_path: &Path,
+    default_max_input_bytes: u64,
+) -> anyhow::Result<Vec<ResolvedBatchItem>> {
+    let manifest_bytes =
+        read_regular_file_bounded(batch_path, MAX_BATCH_MANIFEST_BYTES, None, false)
+            .map_err(|_| anyhow::anyhow!("local_batch_manifest_invalid"))?;
+    let manifest: BatchManifest = serde_json::from_slice(&manifest_bytes)?;
+    ensure!(
+        manifest.schema_version == BATCH_SCHEMA_VERSION,
+        "local_batch_schema_invalid"
+    );
+    ensure!(
+        !manifest.items.is_empty() && manifest.items.len() <= MAX_BATCH_ITEMS,
+        "local_batch_items_invalid"
+    );
+    let base_dir = batch_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let mut seen_ids = BTreeSet::new();
+    let mut output_keys: Vec<PathBuf> = Vec::with_capacity(manifest.items.len());
+    let mut resolved = Vec::with_capacity(manifest.items.len());
+    for item in manifest.items {
+        ensure!(!item.id.trim().is_empty(), "local_batch_item_id_invalid");
+        ensure!(seen_ids.insert(item.id.clone()), "local_batch_duplicate_id");
+        let input_path = resolve_relative(base_dir, &item.input);
+        let output_dir = resolve_relative(base_dir, &item.output_dir);
+        ensure!(!output_dir.exists(), "local_output_exists");
+        let output_key = canonicalize_output_target(&output_dir)?;
+        for existing_key in &output_keys {
+            ensure!(
+                existing_key != &output_key
+                    && !existing_key.starts_with(&output_key)
+                    && !output_key.starts_with(existing_key),
+                "local_batch_duplicate_output"
+            );
+        }
+        output_keys.push(output_key);
+        let limit = item.max_input_bytes.unwrap_or(default_max_input_bytes);
+        ensure!(limit > 0, "local_input_bytes_limit");
+        resolved.push(ResolvedBatchItem {
+            id: item.id,
+            input_path,
+            output_dir,
+            max_input_bytes: limit,
+        });
+    }
+    Ok(resolved)
+}
+
+fn prepare_batch_items(
+    resolved: Vec<ResolvedBatchItem>,
+    manifest_method_ids: &BTreeSet<Uuid>,
+) -> anyhow::Result<(Vec<PreparedBatchItem>, BTreeSet<Uuid>)> {
+    let mut total_bytes = 0_u64;
+    let mut needed_methods = BTreeSet::new();
+    let mut prepared = Vec::with_capacity(resolved.len());
+    for item in resolved {
+        let (bytes, input) = load_model_input(&item.input_path, item.max_input_bytes)?;
+        total_bytes = total_bytes
+            .checked_add(u64::try_from(bytes.len())?)
+            .ok_or_else(|| anyhow::anyhow!("local_batch_input_budget_exceeded"))?;
+        ensure!(
+            total_bytes <= MAX_BATCH_TOTAL_INPUT_BYTES,
+            "local_batch_input_budget_exceeded"
+        );
+        match parse_item_methods(&input) {
+            Ok(method_ids) => {
+                if let Some(missing) = method_ids
+                    .iter()
+                    .find(|method_id| !manifest_method_ids.contains(method_id))
+                {
+                    prepared.push(PreparedBatchItem::Failed {
+                        id: item.id,
+                        output_dir: item.output_dir,
+                        error: format!("study_exact_method_missing: {missing}"),
+                    });
+                } else {
+                    needed_methods.extend(method_ids);
+                    prepared.push(PreparedBatchItem::Ready {
+                        id: item.id,
+                        bytes,
+                        input: Box::new(input),
+                        output_dir: item.output_dir,
+                    });
+                }
+            }
+            Err(error) => {
+                prepared.push(PreparedBatchItem::Failed {
+                    id: item.id,
+                    output_dir: item.output_dir,
+                    error: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok((prepared, needed_methods))
+}
+
+fn execute_one_item(
+    item: &PreparedBatchItem,
+    cache: Option<&solver_worker::static_lcia_cache::VerifiedStaticLciaBundle>,
+) -> Value {
+    match item {
+        PreparedBatchItem::Failed {
+            id,
+            output_dir,
+            error,
+        } => json!({
+            "id": id,
+            "status": "failed",
+            "outputDirectory": path_display(output_dir),
+            "error": error,
+        }),
+        PreparedBatchItem::Ready {
+            id,
+            bytes,
+            input,
+            output_dir,
+        } => {
+            let outcome = (|| -> anyhow::Result<Value> {
+                let bundle = cache.context("local_static_cache_required")?;
+                let methods = VerifiedMethods::from_static(bundle, &input.methods)?;
+                let prepared = local::prepare(bytes, input, &methods)?;
+                let result = local::execute(&prepared)?;
+                write_run_files(output_dir, bytes, input, &prepared, &result)
+            })();
+            match outcome {
+                Ok(summary) => json!({
+                    "id": id,
+                    "status": "completed",
+                    "outputDirectory": path_display(output_dir),
+                    "summary": summary,
+                }),
+                Err(error) => json!({
+                    "id": id,
+                    "status": "failed",
+                    "outputDirectory": path_display(output_dir),
+                    "error": error.to_string(),
+                }),
+            }
+        }
+    }
+}
+
+fn run_batch(
+    batch_path: &Path,
+    cache_opt: Option<PathBuf>,
+    default_max_input_bytes: u64,
+    jobs: usize,
+) -> anyhow::Result<()> {
+    let resolved = load_batch_items(batch_path, default_max_input_bytes)?;
+    let cache_directory =
+        cache_opt.ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
+    let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
+    let meta = verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+    let manifest_method_ids: BTreeSet<Uuid> = meta
+        .manifest
+        .methods
+        .iter()
+        .map(|entry| entry.method_id)
+        .collect();
+    let (items, needed_methods) = prepare_batch_items(resolved, &manifest_method_ids)?;
+    let cache = if needed_methods.is_empty() {
+        None
+    } else {
+        Some(load_verified_static_lcia_methods_dir(
+            &cache_directory,
+            &request,
+            &needed_methods,
+        )?)
+    };
+
+    let results: Vec<Value> = if jobs == 1 || items.len() == 1 {
+        items
+            .iter()
+            .map(|item| execute_one_item(item, cache.as_ref()))
+            .collect()
+    } else {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(jobs.min(items.len()))
+            .build()?;
+        pool.install(|| {
+            items
+                .par_iter()
+                .map(|item| execute_one_item(item, cache.as_ref()))
+                .collect()
+        })
+    };
+
+    let completed_count = results
+        .iter()
+        .filter(|entry| entry["status"] == "completed")
+        .count();
+    let failed_count = results.len() - completed_count;
+    let status = if failed_count == 0 {
+        "completed"
+    } else {
+        "failed"
+    };
+    println!(
+        "{}",
+        json!({
+            "schemaVersion": 1,
+            "status": status,
+            "engine": "tiangong-native",
+            "engineVersion": env!("CARGO_PKG_VERSION"),
+            "profile": local::PROFILE,
+            "jobs": jobs,
+            "totalCount": results.len(),
+            "completedCount": completed_count,
+            "failedCount": failed_count,
+            "items": results,
+        })
+    );
+    ensure!(failed_count == 0, "local_batch_incomplete");
+    Ok(())
+}
+
+fn write_run_files(
+    output_dir: &Path,
     bytes: &[u8],
     input: &ModelInput,
     prepared: &solver_worker::study::contracts::PreparedInput,
     result: &solver_worker::study::contracts::StudyResult,
-) -> anyhow::Result<()> {
-    let summary = serde_json::json!({
+) -> anyhow::Result<Value> {
+    let summary = json!({
         "schemaVersion": 1, "status": "completed", "engine": "tiangong-native",
         "engineVersion": env!("CARGO_PKG_VERSION"), "profile": local::PROFILE,
         "amount": input.amount, "activityCount": result.x.len(), "inventoryCount": result.g.len(),
@@ -116,7 +554,7 @@ fn write_run(
     let parent = output_dir
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
+        .unwrap_or_else(|| Path::new("."));
     let staging = tempfile::Builder::new()
         .prefix(".model-calculation-")
         .tempdir_in(parent)?;
@@ -145,6 +583,5 @@ fn write_run(
     for name in ["input.json", "prepared.json", "result.json", "summary.json"] {
         std::fs::rename(staging.path().join(name), output_dir.join(name))?;
     }
-    println!("{summary}");
-    Ok(())
+    Ok(summary)
 }

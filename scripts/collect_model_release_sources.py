@@ -116,8 +116,8 @@ def windows_sources(vcpkg, source, notices):
     if not os.environ.get('VisualStudioVersion', '').startswith('18.'):
         raise ValueError('Review Microsoft component terms for this Visual Studio generation')
     documents = {
-        'microsoft-vc-runtime-license.docx': 'https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual-C-V14-License-Redistributable_and_Runtime_ENU.docx',
-        'microsoft-build-tools-license.docx': 'https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual_Studio_2026-License-Diagnostic_and_Build_Tools_ENU.docx',
+        'microsoft-vc-runtime-license.docx': 'https://visualstudio.microsoft.com/wp-content/uploads/2026/07/Visual-C-V14-License-Redistributable_and_Runtime_ENU-2-1.docx',
+        'microsoft-build-tools-license.docx': 'https://visualstudio.microsoft.com/wp-content/uploads/2026/07/Visual_Studio_2026-License-Diagnostic_and_Build_Tools_ENU-2-1.docx',
         'microsoft-redistribution.html': 'https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution',
     }
     for name, url in documents.items():

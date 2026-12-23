@@ -481,6 +481,7 @@ pub mod snapshot_retention;
 pub mod snapshot_source_closure;
 pub mod source_reference_policy;
 pub mod static_lcia_cache;
+pub mod static_lcia_index;
 pub mod storage;
 pub mod tidas_cli;
 pub mod tidas_process_semantics;

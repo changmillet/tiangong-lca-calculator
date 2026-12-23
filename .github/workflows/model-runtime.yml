@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: tiangong-lca/platform
-          ref: 69753a4bc9a42649dc6f8d42f430e6a785d10ae2
+          ref: 0216db1a839d7425887b7dd47865473cae68a99f
           path: method-cache
           sparse-checkout: public/lciamethods
           persist-credentials: false
@@ -54,6 +54,15 @@ jobs:
           sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
           sudo apt-get install -y libsuitesparse-dev libopenblas-dev liblapack-dev pkg-config cmake patchelf
+          pkgs=()
+          for pkg in libgcc-s1 libstdc++6 libgomp1 libgfortran5 libquadmath0; do
+            if dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -q '^install ok installed$'; then
+              pkgs+=("$pkg")
+            fi
+          done
+          if [ "${#pkgs[@]}" -gt 0 ]; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${pkgs[@]}"
+          fi
       - name: Install Apple Silicon native build tools
         if: runner.os == 'macOS'
         run: brew install suite-sparse pkg-config cmake
@@ -122,7 +131,7 @@ jobs:
           cp release-sources/sources.tar.gz "release-assets/model-runtime-${MODEL_PLATFORM}-sources.tar.gz"
           cp qualification/qualification.json "release-assets/model-runtime-${MODEL_PLATFORM}-qualification.json"
           cp qualification/cli-qualification.json "release-assets/model-runtime-${MODEL_PLATFORM}-cli-qualification.json"
-          python -c 'import json,os,pathlib; p=pathlib.Path("release-assets")/ ("model-runtime-"+os.environ["MODEL_PLATFORM"]+"-provenance.json"); p.write_text(json.dumps({"repository":os.environ["GITHUB_REPOSITORY"],"commit":os.environ["GITHUB_SHA"],"workflow":os.environ["GITHUB_WORKFLOW_REF"],"run":os.environ["GITHUB_SERVER_URL"]+"/"+os.environ["GITHUB_REPOSITORY"]+"/actions/runs/"+os.environ["GITHUB_RUN_ID"],"platform":os.environ["MODEL_PLATFORM"],"methodCacheCommit":"69753a4bc9a42649dc6f8d42f430e6a785d10ae2"},indent=2)+"\n")'
+          python -c 'import json,os,pathlib; p=pathlib.Path("release-assets")/ ("model-runtime-"+os.environ["MODEL_PLATFORM"]+"-provenance.json"); p.write_text(json.dumps({"repository":os.environ["GITHUB_REPOSITORY"],"commit":os.environ["GITHUB_SHA"],"workflow":os.environ["GITHUB_WORKFLOW_REF"],"run":os.environ["GITHUB_SERVER_URL"]+"/"+os.environ["GITHUB_REPOSITORY"]+"/actions/runs/"+os.environ["GITHUB_RUN_ID"],"platform":os.environ["MODEL_PLATFORM"],"methodCacheCommit":"0216db1a839d7425887b7dd47865473cae68a99f"},indent=2)+"\n")'
       - name: Preserve qualified packages and source evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
