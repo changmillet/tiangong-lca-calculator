@@ -54,6 +54,15 @@ jobs:
           sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
           sudo apt-get install -y libsuitesparse-dev libopenblas-dev liblapack-dev pkg-config cmake patchelf
+          pkgs=()
+          for pkg in libgcc-s1 libstdc++6 libgomp1 libgfortran5 libquadmath0; do
+            if dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -q '^install ok installed$'; then
+              pkgs+=("$pkg")
+            fi
+          done
+          if [ "${#pkgs[@]}" -gt 0 ]; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${pkgs[@]}"
+          fi
       - name: Install Apple Silicon native build tools
         if: runner.os == 'macOS'
         run: brew install suite-sparse pkg-config cmake

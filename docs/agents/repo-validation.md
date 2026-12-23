@@ -42,7 +42,7 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-23
-lastReviewedCommit: 9103d005c4e9dd436cda591627d706ac8e684cdb
+lastReviewedCommit: fe31d43a7b496a4c4d35f4bedac027b9a1c4ef5e
 lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - ../../AGENTS.md
