@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from qualify_model_runtime import qualify, CO2, METHOD
 from model_native_platforms import native_host, linux_dependencies, bundle_linux, windows_dependencies, bundle_windows, runtime_environment
-from package_model_runtime import check_engine, command, archive, bundle_native, dependencies, publish, resolve_library, rpaths, system_library
+from package_model_runtime import build_index, check_engine, command, archive, bundle_native, dependencies, publish, resolve_library, rpaths, system_library
 
 
 class PackageTests(unittest.TestCase):
@@ -28,9 +28,21 @@ class PackageTests(unittest.TestCase):
 
     def test_engine_self_check_preserves_native_failure_diagnostic(self):
         result = subprocess.CompletedProcess([], 101, '', 'reviewed manifest raw SHA-256 drift')
-        with patch('package_model_runtime.subprocess.run', return_value=result):
+        with patch('package_model_runtime.subprocess.run', return_value=result) as mocked:
             with self.assertRaisesRegex(ValueError, '101.*reviewed manifest raw SHA-256 drift'):
                 check_engine(Path('engine'), Path('cache'), Path('.'))
+        self.assertEqual(mocked.call_args.args[0], ['engine', '--check', '--verify-full', '--static-cache', 'cache'])
+
+    def test_build_index_invokes_native_indexer_and_surfaces_failures(self):
+        ok = subprocess.CompletedProcess([], 0, '{"status":"indexed","factorCount":3}\n', '')
+        with patch('package_model_runtime.subprocess.run', return_value=ok) as mocked:
+            receipt = build_index(Path('engine'), Path('cache'), Path('.'))
+        self.assertEqual(receipt['status'], 'indexed')
+        self.assertEqual(mocked.call_args.args[0], ['engine', '--build-index', '--static-cache', 'cache'])
+        fail = subprocess.CompletedProcess([], 1, '', 'index write failed')
+        with patch('package_model_runtime.subprocess.run', return_value=fail):
+            with self.assertRaisesRegex(ValueError, 'index write failed'):
+                build_index(Path('engine'), Path('cache'), Path('.'))
 
 
     def test_archive_is_exact_regular_inventory_and_preserves_data(self):

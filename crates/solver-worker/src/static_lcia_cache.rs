@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    io::{self, Read},
+    io::Read as _,
     path::{Component, Path, PathBuf},
 };
 
@@ -131,6 +131,13 @@ pub struct VerifiedStaticLciaBundle {
     pub source_evidence: LcaMethodFactorSourceSnapshot,
     pub methods: Vec<StaticLciaMethod>,
     pub factors_by_method: BTreeMap<Uuid, Vec<StaticLciaFactor>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VerifiedStaticLciaMetadata {
+    pub source_evidence: LcaMethodFactorSourceSnapshot,
+    pub methods: Vec<StaticLciaMethod>,
+    pub manifest: StaticLciaBundleManifest,
 }
 
 type ParsedFactorIndex = (
@@ -331,6 +338,215 @@ fn verify_manifest_envelope(
     Ok(manifest)
 }
 
+/// Open a regular file once (optionally refusing symlinks on Unix) and read at most `max_bytes`
+/// using a 1-byte overflow probe on the opened handle.
+pub fn read_regular_file_bounded(
+    path: &Path,
+    max_bytes: u64,
+    expected_bytes: Option<u64>,
+    reject_symlink: bool,
+) -> anyhow::Result<Vec<u8>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    if reject_symlink {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    let _ = reject_symlink;
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(anyhow::anyhow!("expected a regular file"));
+    }
+    validate_asset_size(
+        path.to_string_lossy().as_ref(),
+        metadata.len(),
+        max_bytes,
+        expected_bytes,
+    )?;
+    let limit = expected_bytes.unwrap_or(max_bytes).min(max_bytes);
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len().min(limit))?);
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    validate_asset_size(
+        path.to_string_lossy().as_ref(),
+        u64::try_from(bytes.len())?,
+        max_bytes,
+        expected_bytes,
+    )?;
+    Ok(bytes)
+}
+
+fn read_directory_asset_sync(
+    root: &Path,
+    relative_path: &str,
+    max_bytes: u64,
+    expected_bytes: Option<u64>,
+) -> anyhow::Result<Vec<u8>> {
+    validate_relative_asset_path(relative_path)?;
+    let mut current = root.to_path_buf();
+    for component in Path::new(relative_path).components() {
+        current.push(component.as_os_str());
+        let meta = std::fs::symlink_metadata(&current)?;
+        if meta.file_type().is_symlink() {
+            return Err(anyhow::anyhow!(
+                "LCIA static cache must not traverse symlinks"
+            ));
+        }
+    }
+    read_regular_file_bounded(&current, max_bytes, expected_bytes, true)
+}
+
+struct RawBundleFiles {
+    manifest: Vec<u8>,
+    list: Vec<u8>,
+    factor_gzip: Vec<u8>,
+}
+
+fn read_directory_bundle_bytes_sync(
+    cache_dir: &Path,
+    request: &Value,
+) -> anyhow::Result<RawBundleFiles> {
+    validate_method_factor_source_request(request)?;
+    validate_release_request_binding(request)?;
+    let manifest = read_directory_asset_sync(
+        cache_dir,
+        STATIC_CACHE_BUNDLE_MANIFEST_PATH,
+        MAX_MANIFEST_BYTES,
+        None,
+    )?;
+    let parsed_manifest = verify_manifest_envelope(request, &manifest, true)?;
+    let list_path = bundle_asset_path(&parsed_manifest.files.list.path)?;
+    let factors_path = bundle_asset_path(&parsed_manifest.files.factors.path)?;
+    let list = read_directory_asset_sync(
+        cache_dir,
+        &list_path,
+        MAX_STATIC_ASSET_BYTES,
+        Some(parsed_manifest.files.list.byte_size),
+    )?;
+    let factor_gzip = read_directory_asset_sync(
+        cache_dir,
+        &factors_path,
+        MAX_STATIC_ASSET_BYTES,
+        Some(parsed_manifest.files.factors.byte_size),
+    )?;
+    Ok(RawBundleFiles {
+        manifest,
+        list,
+        factor_gzip,
+    })
+}
+
+/// Synchronously verify the pinned manifest, method list, and raw factor-archive SHA-256
+/// without decompressing the 62 MB JSON payload.
+pub fn verify_static_lcia_metadata_dir(
+    cache_dir: &Path,
+    request: &Value,
+) -> anyhow::Result<VerifiedStaticLciaMetadata> {
+    let files = read_directory_bundle_bytes_sync(cache_dir, request)?;
+    let (manifest, mut methods, source_evidence) = verify_metadata_inner(
+        request,
+        &files.manifest,
+        &files.list,
+        &files.factor_gzip,
+        true,
+    )?;
+    methods.sort_by_key(|method| (method.method_id, method.method_version.clone()));
+    Ok(VerifiedStaticLciaMetadata {
+        source_evidence,
+        methods,
+        manifest,
+    })
+}
+
+/// Synchronously read and fully verify a local static LCIA cache directory, including
+/// streaming canonical SHA-256 verification of the compressed factor archive.
+pub fn load_verified_static_lcia_bundle_dir(
+    cache_dir: &Path,
+    request: &Value,
+) -> anyhow::Result<VerifiedStaticLciaBundle> {
+    let files = read_directory_bundle_bytes_sync(cache_dir, request)?;
+    verify_static_lcia_bundle(request, &files.manifest, &files.list, &files.factor_gzip)
+}
+
+/// Synchronously load only the requested `needed_methods` from a pinned local static LCIA
+/// cache directory.
+///
+/// The manifest, method list, and raw compressed factor archive SHA-256 are always verified
+/// against the compiled-in release anchor. When `lciamethods/factors.idx.v1` is present, its
+/// trailer SHA-256 and cryptographic bindings are verified and only the requested method
+/// sections are decoded. Otherwise, the compressed archive is decompressed and hash-checked
+/// once and only `needed_methods` are materialized.
+pub fn load_verified_static_lcia_methods_dir(
+    cache_dir: &Path,
+    request: &Value,
+    needed_methods: &BTreeSet<Uuid>,
+) -> anyhow::Result<VerifiedStaticLciaBundle> {
+    let files = read_directory_bundle_bytes_sync(cache_dir, request)?;
+    let (manifest, mut methods, source_evidence) = verify_metadata_inner(
+        request,
+        &files.manifest,
+        &files.list,
+        &files.factor_gzip,
+        true,
+    )?;
+    let manifest_by_method = manifest
+        .methods
+        .iter()
+        .map(|entry| (entry.method_id, entry))
+        .collect::<BTreeMap<_, _>>();
+    for method_id in needed_methods {
+        if !manifest_by_method.contains_key(method_id) {
+            return Err(anyhow::anyhow!("study_exact_method_missing: {method_id}"));
+        }
+    }
+
+    let factors_by_method = if let Some(indexed) =
+        crate::static_lcia_index::try_load_methods_from_index(
+            cache_dir,
+            &source_evidence.bundle_manifest_sha256,
+            &manifest,
+            needed_methods,
+        )? {
+        indexed
+    } else {
+        parse_factor_index_filtered(
+            &files.factor_gzip,
+            &manifest_by_method,
+            needed_methods,
+            manifest
+                .files
+                .factors
+                .decompressed_byte_size
+                .ok_or_else(|| anyhow::anyhow!("LCIA factor decompressed byte size is missing"))?,
+            manifest
+                .files
+                .factors
+                .decompressed_sha256
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("LCIA factor decompressed SHA-256 is missing"))?,
+        )?
+    };
+    for method_id in needed_methods {
+        let entry = manifest_by_method[method_id];
+        let actual = u64::try_from(factors_by_method[method_id].len())?;
+        if actual != entry.factor_entry_count {
+            return Err(anyhow::anyhow!(
+                "LCIA factor cardinality differs for {}@{}",
+                entry.method_id,
+                entry.method_version
+            ));
+        }
+    }
+    methods.sort_by_key(|method| (method.method_id, method.method_version.clone()));
+    Ok(VerifiedStaticLciaBundle {
+        source_evidence,
+        methods,
+        factors_by_method,
+    })
+}
+
 pub fn verify_static_lcia_bundle(
     request: &Value,
     manifest_bytes: &[u8],
@@ -341,13 +557,17 @@ pub fn verify_static_lcia_bundle(
 }
 
 #[allow(clippy::too_many_lines)]
-fn verify_static_lcia_bundle_inner(
+fn verify_metadata_inner(
     request: &Value,
     manifest_bytes: &[u8],
     list_bytes: &[u8],
     factor_gzip_bytes: &[u8],
     enforce_release_request: bool,
-) -> anyhow::Result<VerifiedStaticLciaBundle> {
+) -> anyhow::Result<(
+    StaticLciaBundleManifest,
+    Vec<StaticLciaMethod>,
+    LcaMethodFactorSourceSnapshot,
+)> {
     let manifest = verify_manifest_envelope(request, manifest_bytes, enforce_release_request)?;
     let request_object = request.as_object().expect("validated request object");
     let expected_manifest_sha256 = request_object["bundle_manifest_sha256"]
@@ -445,7 +665,47 @@ fn verify_static_lcia_bundle_inner(
         ));
     }
     validate_identity_aliases(&manifest)?;
+    let identity_sha = method_identity_manifest_sha256(&methods)?;
+    if identity_sha != manifest.method_identity_manifest_sha256 {
+        return Err(anyhow::anyhow!(
+            "LCIA method identity manifest SHA-256 mismatch"
+        ));
+    }
+    let method_count = u64::try_from(methods.len())?;
+    let source_evidence = LcaMethodFactorSourceSnapshot {
+        schema_version: METHOD_SOURCE_SNAPSHOT_SCHEMA_VERSION.to_owned(),
+        source_kind: "static_cache_bundle".to_owned(),
+        bundle_manifest_path: STATIC_CACHE_BUNDLE_MANIFEST_PATH.to_owned(),
+        bundle_manifest_sha256: expected_manifest_sha256.to_owned(),
+        bundle_version: manifest.bundle_version.clone(),
+        source_snapshot_sha256: manifest.source_snapshot_sha256.clone(),
+        method_manifest_sha256: manifest.method_manifest_sha256.clone(),
+        factor_manifest_sha256: manifest.factor_manifest_sha256.clone(),
+        method_identity_manifest_sha256: identity_sha,
+        method_count,
+    };
+    Ok((manifest, methods, source_evidence))
+}
 
+fn verify_static_lcia_bundle_inner(
+    request: &Value,
+    manifest_bytes: &[u8],
+    list_bytes: &[u8],
+    factor_gzip_bytes: &[u8],
+    enforce_release_request: bool,
+) -> anyhow::Result<VerifiedStaticLciaBundle> {
+    let (manifest, mut methods, source_evidence) = verify_metadata_inner(
+        request,
+        manifest_bytes,
+        list_bytes,
+        factor_gzip_bytes,
+        enforce_release_request,
+    )?;
+    let manifest_by_method = manifest
+        .methods
+        .iter()
+        .map(|entry| (entry.method_id, entry))
+        .collect::<BTreeMap<_, _>>();
     let (factors_by_method, unique_keys, canonical_factor_sha256) = parse_factor_index_streaming(
         factor_gzip_bytes,
         &manifest_by_method,
@@ -483,26 +743,8 @@ fn verify_static_lcia_bundle_inner(
     }
 
     methods.sort_by_key(|method| (method.method_id, method.method_version.clone()));
-    let method_identity_manifest_sha256 = method_identity_manifest_sha256(&methods)?;
-    if method_identity_manifest_sha256 != manifest.method_identity_manifest_sha256 {
-        return Err(anyhow::anyhow!(
-            "LCIA method identity manifest SHA-256 mismatch"
-        ));
-    }
-    let method_count = u64::try_from(methods.len())?;
     Ok(VerifiedStaticLciaBundle {
-        source_evidence: LcaMethodFactorSourceSnapshot {
-            schema_version: METHOD_SOURCE_SNAPSHOT_SCHEMA_VERSION.to_owned(),
-            source_kind: "static_cache_bundle".to_owned(),
-            bundle_manifest_path: STATIC_CACHE_BUNDLE_MANIFEST_PATH.to_owned(),
-            bundle_manifest_sha256: expected_manifest_sha256.to_owned(),
-            bundle_version: manifest.bundle_version,
-            source_snapshot_sha256: manifest.source_snapshot_sha256,
-            method_manifest_sha256: manifest.method_manifest_sha256,
-            factor_manifest_sha256: manifest.factor_manifest_sha256,
-            method_identity_manifest_sha256,
-            method_count,
-        },
+        source_evidence,
         methods,
         factors_by_method,
     })
@@ -534,44 +776,99 @@ pub fn method_identity_manifest_sha256(methods: &[StaticLciaMethod]) -> anyhow::
     canonical_json_sha256(&Value::Array(identities))
 }
 
-#[derive(Deserialize, Serialize)]
-struct FactorIndexRecord {
+#[derive(Deserialize)]
+struct FactorIndexRecord<'a> {
     #[serde(rename = "@refObjectId")]
     flow_id: Uuid,
-    #[serde(rename = "@version")]
-    flow_version: String,
-    #[serde(rename = "exchangeDirection")]
-    direction: String,
-    factor: OneOrMany<FactorIndexItem>,
+    #[serde(rename = "@version", borrow)]
+    flow_version: std::borrow::Cow<'a, str>,
+    #[serde(rename = "exchangeDirection", borrow)]
+    direction: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    factor: &'a serde_json::value::RawValue,
 }
 
-#[derive(Deserialize, Serialize)]
-struct FactorIndexItem {
+#[derive(Deserialize)]
+struct FactorIndexItem<'a> {
     key: Uuid,
-    value: Value,
+    #[serde(borrow)]
+    value: &'a serde_json::value::RawValue,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
 enum OneOrMany<T> {
     One(T),
     Many(Vec<T>),
 }
 
-impl<T> OneOrMany<T> {
-    fn into_vec(self) -> Vec<T> {
+impl<'a> OneOrMany<FactorIndexItem<'a>> {
+    fn parse(raw: &'a serde_json::value::RawValue) -> Result<Self, serde_json::Error> {
+        let trimmed = raw.get().trim_start();
+        if trimmed.starts_with('[') {
+            Ok(Self::Many(serde_json::from_str(trimmed)?))
+        } else {
+            Ok(Self::One(serde_json::from_str(trimmed)?))
+        }
+    }
+
+    fn as_slice(&self) -> &[FactorIndexItem<'a>] {
         match self {
-            Self::One(value) => vec![value],
-            Self::Many(values) => values,
+            Self::One(value) => std::slice::from_ref(value),
+            Self::Many(values) => values.as_slice(),
         }
     }
 }
 
+fn write_canonical_record_bytes(
+    record: &FactorIndexRecord<'_>,
+    factor: &OneOrMany<FactorIndexItem<'_>>,
+) -> Result<Vec<u8>, serde_json::Error> {
+    let mut out = Vec::with_capacity(128);
+    // Keys follow sorted_object_keys_preserve_array_order.v1:
+    // "@refObjectId" < "@version" < "exchangeDirection" < "factor".
+    out.extend_from_slice(br#"{"@refObjectId":"#);
+    serde_json::to_writer(&mut out, &record.flow_id)?;
+    out.extend_from_slice(br#","@version":"#);
+    serde_json::to_writer(&mut out, record.flow_version.as_ref())?;
+    out.extend_from_slice(br#","exchangeDirection":"#);
+    serde_json::to_writer(&mut out, record.direction.as_ref())?;
+    out.extend_from_slice(br#","factor":"#);
+    match factor {
+        OneOrMany::One(item) => write_canonical_factor_item(&mut out, item)?,
+        OneOrMany::Many(items) => {
+            out.push(b'[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(b',');
+                }
+                write_canonical_factor_item(&mut out, item)?;
+            }
+            out.push(b']');
+        }
+    }
+    out.push(b'}');
+    Ok(out)
+}
+
+fn write_canonical_factor_item(
+    out: &mut Vec<u8>,
+    item: &FactorIndexItem<'_>,
+) -> Result<(), serde_json::Error> {
+    out.extend_from_slice(br#"{"key":"#);
+    serde_json::to_writer(&mut *out, &item.key)?;
+    out.extend_from_slice(br#","value":"#);
+    let value: Value = serde_json::from_str(item.value.get())?;
+    let canonical = canonical_json_bytes(&value).map_err(serde::ser::Error::custom)?;
+    out.extend_from_slice(&canonical);
+    out.push(b'}');
+    Ok(())
+}
+
 struct FactorIndexAccumulator<'a> {
     allowed_methods: &'a BTreeMap<Uuid, &'a StaticLciaMethodManifestEntry>,
+    needed_methods: Option<&'a BTreeSet<Uuid>>,
     factors_by_method: BTreeMap<Uuid, Vec<StaticLciaFactor>>,
-    unique_keys: BTreeMap<Uuid, BTreeSet<(Uuid, StaticLciaDirection)>>,
-    canonical_records: BTreeMap<String, Vec<u8>>,
+    unique_keys: Option<BTreeMap<Uuid, BTreeSet<(Uuid, StaticLciaDirection)>>>,
+    canonical_records: Option<BTreeMap<String, Vec<u8>>>,
     canonical_record_bytes: u64,
 }
 
@@ -607,30 +904,30 @@ impl<'de> Visitor<'de> for FactorIndexVisitor<'_, '_> {
     where
         A: MapAccess<'de>,
     {
-        while let Some((index_key, record)) = map.next_entry::<String, FactorIndexRecord>()? {
+        while let Some((index_key, record)) = map.next_entry::<String, FactorIndexRecord<'de>>()? {
             if record.flow_version.trim().is_empty() {
                 return Err(A::Error::custom("LCIA factor flow version is empty"));
             }
-            let canonical_record =
-                canonical_json_bytes(&serde_json::to_value(&record).map_err(A::Error::custom)?)
+            let parsed_factor = OneOrMany::parse(record.factor).map_err(A::Error::custom)?;
+            if let Some(canonical_records) = self.accumulator.canonical_records.as_mut() {
+                let canonical_record = write_canonical_record_bytes(&record, &parsed_factor)
                     .map_err(A::Error::custom)?;
-            self.accumulator.canonical_record_bytes = self
-                .accumulator
-                .canonical_record_bytes
-                .checked_add(u64::try_from(canonical_record.len()).map_err(A::Error::custom)?)
-                .ok_or_else(|| A::Error::custom("LCIA canonical factor byte-size overflow"))?;
-            if self.accumulator.canonical_record_bytes > MAX_DECOMPRESSED_FACTOR_BYTES
-                || self
+                self.accumulator.canonical_record_bytes = self
                     .accumulator
-                    .canonical_records
-                    .insert(index_key.clone(), canonical_record)
-                    .is_some()
-            {
-                return Err(A::Error::custom(
-                    "LCIA canonical factor records exceed size or contain duplicates",
-                ));
+                    .canonical_record_bytes
+                    .checked_add(u64::try_from(canonical_record.len()).map_err(A::Error::custom)?)
+                    .ok_or_else(|| A::Error::custom("LCIA canonical factor byte-size overflow"))?;
+                if self.accumulator.canonical_record_bytes > MAX_DECOMPRESSED_FACTOR_BYTES
+                    || canonical_records
+                        .insert(index_key.clone(), canonical_record)
+                        .is_some()
+                {
+                    return Err(A::Error::custom(
+                        "LCIA canonical factor records exceed size or contain duplicates",
+                    ));
+                }
             }
-            let direction = parse_direction(&record.direction).map_err(A::Error::custom)?;
+            let direction = parse_direction(record.direction.as_ref()).map_err(A::Error::custom)?;
             let expected_key = format!(
                 "{}:{}",
                 record.flow_id,
@@ -642,7 +939,7 @@ impl<'de> Visitor<'de> for FactorIndexVisitor<'_, '_> {
             if index_key != expected_key {
                 return Err(A::Error::custom("LCIA factor index key/record mismatch"));
             }
-            let factors = record.factor.into_vec();
+            let factors = parsed_factor.as_slice();
             if factors.is_empty() {
                 return Err(A::Error::custom("LCIA factor index record is empty"));
             }
@@ -653,76 +950,81 @@ impl<'de> Visitor<'de> for FactorIndexVisitor<'_, '_> {
                         factor.key
                     )));
                 }
-                let value = parse_finite_number(Some(&factor.value)).map_err(A::Error::custom)?;
+                if self
+                    .accumulator
+                    .needed_methods
+                    .is_some_and(|needed| !needed.contains(&factor.key))
+                {
+                    continue;
+                }
+                let value = parse_raw_finite_number(factor.value).map_err(A::Error::custom)?;
                 self.accumulator
                     .factors_by_method
                     .get_mut(&factor.key)
                     .expect("manifested method factor vector")
                     .push(StaticLciaFactor {
                         flow_id: record.flow_id,
-                        flow_version: record.flow_version.clone(),
+                        flow_version: record.flow_version.clone().into_owned(),
                         direction,
                         value,
                     });
-                self.accumulator
-                    .unique_keys
-                    .get_mut(&factor.key)
-                    .expect("manifested method key set")
-                    .insert((record.flow_id, direction));
+                if let Some(unique_keys) = self.accumulator.unique_keys.as_mut() {
+                    unique_keys
+                        .get_mut(&factor.key)
+                        .expect("manifested method key set")
+                        .insert((record.flow_id, direction));
+                }
             }
         }
         Ok(())
     }
 }
 
-struct CappedHashingReader<R> {
-    inner: R,
-    byte_count: u64,
-    byte_limit: u64,
-    hasher: sha2::Sha256,
-}
-
-impl<R> CappedHashingReader<R> {
-    fn new(inner: R, byte_limit: u64) -> Self {
-        Self {
-            inner,
-            byte_count: 0,
-            byte_limit,
-            hasher: sha2::Sha256::new(),
-        }
+fn decompress_and_verify_gzip(
+    gzip_bytes: &[u8],
+    decompressed_byte_size: u64,
+    decompressed_sha256: &str,
+) -> anyhow::Result<Vec<u8>> {
+    if decompressed_byte_size > MAX_DECOMPRESSED_FACTOR_BYTES {
+        return Err(anyhow::anyhow!(
+            "LCIA decompressed factor index exceeds the hard size cap"
+        ));
     }
-
-    fn digest(&self) -> String {
-        hex::encode(self.hasher.clone().finalize())
-    }
-}
-
-impl<R: Read> Read for CappedHashingReader<R> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if buffer.is_empty() {
-            return Ok(0);
-        }
-        let remaining_with_probe = self
-            .byte_limit
-            .saturating_sub(self.byte_count)
+    validate_sha256(decompressed_sha256)?;
+    let expected_len = usize::try_from(decompressed_byte_size)?;
+    let mut decoder = GzDecoder::new(gzip_bytes);
+    let mut hasher = sha2::Sha256::new();
+    let mut decompressed = Vec::with_capacity(expected_len);
+    let mut chunk = vec![0_u8; 64 * 1024];
+    loop {
+        let remaining_with_probe = expected_len
+            .saturating_sub(decompressed.len())
             .saturating_add(1);
-        let max_read = usize::try_from(remaining_with_probe)
-            .unwrap_or(usize::MAX)
-            .min(buffer.len());
-        let read = self.inner.read(&mut buffer[..max_read])?;
-        let next_count = self
-            .byte_count
-            .checked_add(u64::try_from(read).map_err(io::Error::other)?)
-            .ok_or_else(|| io::Error::other("LCIA decompressed byte-size overflow"))?;
-        if next_count > self.byte_limit {
-            return Err(io::Error::other(
-                "LCIA decompressed factor index exceeded its declared size",
+        let max_read = chunk.len().min(remaining_with_probe);
+        let read = decoder.read(&mut chunk[..max_read])?;
+        if read == 0 {
+            break;
+        }
+        let next_len = decompressed
+            .len()
+            .checked_add(read)
+            .ok_or_else(|| anyhow::anyhow!("LCIA decompressed byte-size overflow"))?;
+        if next_len > expected_len {
+            return Err(anyhow::anyhow!(
+                "LCIA decompressed factor index exceeded its declared size"
             ));
         }
-        self.byte_count = next_count;
-        self.hasher.update(&buffer[..read]);
-        Ok(read)
+        hasher.update(&chunk[..read]);
+        decompressed.extend_from_slice(&chunk[..read]);
     }
+    if u64::try_from(decompressed.len())? != decompressed_byte_size
+        || hex::encode(hasher.finalize()) != decompressed_sha256
+    {
+        return Err(anyhow::anyhow!(
+            "LCIA decompressed factor index size/SHA-256 mismatch"
+        ));
+    }
+    Ok(decompressed)
 }
 
 fn parse_factor_index_streaming(
@@ -731,43 +1033,38 @@ fn parse_factor_index_streaming(
     decompressed_byte_size: u64,
     decompressed_sha256: &str,
 ) -> anyhow::Result<ParsedFactorIndex> {
-    if decompressed_byte_size > MAX_DECOMPRESSED_FACTOR_BYTES {
-        return Err(anyhow::anyhow!(
-            "LCIA decompressed factor index exceeds the hard size cap"
-        ));
-    }
-    validate_sha256(decompressed_sha256)?;
-    let decoder = GzDecoder::new(gzip_bytes);
-    let mut reader = CappedHashingReader::new(decoder, decompressed_byte_size);
+    let decompressed =
+        decompress_and_verify_gzip(gzip_bytes, decompressed_byte_size, decompressed_sha256)?;
     let mut accumulator = FactorIndexAccumulator {
         allowed_methods,
+        needed_methods: None,
         factors_by_method: allowed_methods
             .keys()
             .map(|method_id| (*method_id, Vec::new()))
             .collect(),
-        unique_keys: allowed_methods
-            .keys()
-            .map(|method_id| (*method_id, BTreeSet::new()))
-            .collect(),
-        canonical_records: BTreeMap::new(),
+        unique_keys: Some(
+            allowed_methods
+                .keys()
+                .map(|method_id| (*method_id, BTreeSet::new()))
+                .collect(),
+        ),
+        canonical_records: Some(BTreeMap::new()),
         canonical_record_bytes: 0,
     };
     {
-        let mut deserializer = serde_json::Deserializer::from_reader(&mut reader);
+        let mut deserializer = serde_json::Deserializer::from_slice(&decompressed);
         FactorIndexSeed {
             accumulator: &mut accumulator,
         }
         .deserialize(&mut deserializer)?;
         deserializer.end()?;
     }
-    if reader.byte_count != decompressed_byte_size || reader.digest() != decompressed_sha256 {
-        return Err(anyhow::anyhow!(
-            "LCIA decompressed factor index size/SHA-256 mismatch"
-        ));
-    }
+    let canonical_records = accumulator
+        .canonical_records
+        .expect("full verification builds canonical records");
     let mut canonical_hasher = sha2::Sha256::new();
     canonical_hasher.update(b"{");
-    for (index, (key, record)) in accumulator.canonical_records.iter().enumerate() {
+    for (index, (key, record)) in canonical_records.iter().enumerate() {
         if index > 0 {
             canonical_hasher.update(b",");
         }
@@ -778,9 +1075,42 @@ fn parse_factor_index_streaming(
     canonical_hasher.update(b"}");
     Ok((
         accumulator.factors_by_method,
-        accumulator.unique_keys,
+        accumulator
+            .unique_keys
+            .expect("full verification collects unique keys"),
         hex::encode(canonical_hasher.finalize()),
     ))
+}
+
+fn parse_factor_index_filtered(
+    gzip_bytes: &[u8],
+    allowed_methods: &BTreeMap<Uuid, &StaticLciaMethodManifestEntry>,
+    needed_methods: &BTreeSet<Uuid>,
+    decompressed_byte_size: u64,
+    decompressed_sha256: &str,
+) -> anyhow::Result<BTreeMap<Uuid, Vec<StaticLciaFactor>>> {
+    let decompressed =
+        decompress_and_verify_gzip(gzip_bytes, decompressed_byte_size, decompressed_sha256)?;
+    let mut accumulator = FactorIndexAccumulator {
+        allowed_methods,
+        needed_methods: Some(needed_methods),
+        factors_by_method: needed_methods
+            .iter()
+            .map(|method_id| (*method_id, Vec::new()))
+            .collect(),
+        unique_keys: None,
+        canonical_records: None,
+        canonical_record_bytes: 0,
+    };
+    {
+        let mut deserializer = serde_json::Deserializer::from_slice(&decompressed);
+        FactorIndexSeed {
+            accumulator: &mut accumulator,
+        }
+        .deserialize(&mut deserializer)?;
+        deserializer.end()?;
+    }
+    Ok(accumulator.factors_by_method)
 }
 
 fn validate_manifest_identity(manifest: &StaticLciaBundleManifest) -> anyhow::Result<()> {
@@ -973,6 +1303,11 @@ fn parse_direction(value: &str) -> anyhow::Result<StaticLciaDirection> {
         "OUTPUT" => Ok(StaticLciaDirection::Output),
         _ => Err(anyhow::anyhow!("unsupported LCIA factor direction")),
     }
+}
+
+fn parse_raw_finite_number(raw: &serde_json::value::RawValue) -> anyhow::Result<f64> {
+    let value: Value = serde_json::from_str(raw.get())?;
+    parse_finite_number(Some(&value))
 }
 
 fn parse_finite_number(value: Option<&Value>) -> anyhow::Result<f64> {

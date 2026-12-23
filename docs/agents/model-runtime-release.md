@@ -38,8 +38,11 @@ the single publication job can create `model-runtime-v<version>`.
 
 Each native job builds with Cargo’s optimized release profile and packages its
 own binary, native dependencies and the pinned LCIA
-cache, removes developer library search paths, extracts the package into a new
-directory and checks independent numerical expectations of 21 and 42. These are
+cache, generates the deterministic derived index (`lciamethods/factors.idx.v1`,
+bound to `RELEASE_FACTOR_INDEX_SHA256`), verifies both the full archive and the
+index (`--check --verify-full`), removes developer library search paths, extracts
+the package into a new directory and checks independent numerical expectations of
+21 and 42. These are
 synthetic two-process qualification cases using actual factors, not scientific
 validation of a user's research. A failed platform prevents the entire release.
 

@@ -25,8 +25,8 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
+lastReviewedAt: 2026-12-23
+lastReviewedCommit: 9103d005c4e9dd436cda591627d706ac8e684cdb
 lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
 related:
   - AGENTS.md

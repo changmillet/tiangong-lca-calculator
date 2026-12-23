@@ -18,8 +18,8 @@ checkPaths:
   - crates/solver-worker/src/bin/study_compile.rs
   - crates/solver-worker/src/bin/model_calculate.rs
   - docs/agents/contracts/study-compiler-contract.md
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: 41300d08181d7f9df4bae8cf1d676a6fda08f0f8
+lastReviewedAt: 2026-12-23
+lastReviewedCommit: 9103d005c4e9dd436cda591627d706ac8e684cdb
 lastReviewedNote: "Worker #282. Preserved the bounded Study token parser. Prepared inputs must match the current shared calculation identity."
 related:
   - study-p0-calculation-profile.md
