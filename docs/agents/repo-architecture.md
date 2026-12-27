@@ -37,7 +37,7 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-27
-lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedCommit: ccbd971cf4943f4ff0929f9b6b8592d0ba2140d4
 lastReviewedNote: "Worker #447. Reviewed sparse method selection, calculation evidence, snapshot reuse and release sidecars."
 related:
   - ../../AGENTS.md

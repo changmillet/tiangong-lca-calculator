@@ -1,4 +1,5 @@
 pub mod exports;
+mod matrix_report_xlsx;
 pub mod query_artifact;
 
 use std::{
@@ -53,6 +54,7 @@ pub const CALCULATION_BUNDLE_CHUNK_PROCESS_COUNT: usize = 256;
 const CALCULATION_BUNDLE_GZIP_CONTENT_TYPE: &str = "application/gzip";
 const CALCULATION_CONTRACT_VERSION: &str = "1.0.0";
 const GZIP_LEVEL: u32 = 6;
+const MAX_NDJSON_LINE_BYTES: u64 = 64 * 1024 * 1024;
 const XLSX_MAX_DATA_ROWS: u64 = 1_048_575;
 const SEMANTIC_DOWNLOAD_SCHEMA: &str = "tiangong.calculation-download.v1";
 
@@ -389,19 +391,19 @@ struct LciaRecord {
     mean_amount: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TechnosphereRecord<'a> {
+struct TechnosphereRecord<S> {
     dependent_process_index: usize,
-    residual_exchange_internal_id: &'a str,
+    residual_exchange_internal_id: S,
     balancing_process_index: usize,
-    balancing_reference_exchange_internal_id: &'a str,
+    balancing_reference_exchange_internal_id: S,
     residual_coefficient: f64,
     reference_coefficient: f64,
     routing_weight: f64,
     activity_requirement: f64,
     flow: GlobalReference,
-    location: Option<&'a str>,
+    location: Option<S>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1108,10 +1110,11 @@ impl CalculationBundleWriter {
                 }
                 technosphere_writer.write(&TechnosphereRecord {
                     dependent_process_index,
-                    residual_exchange_internal_id: &edge.residual_exchange_internal_id,
+                    residual_exchange_internal_id: edge.residual_exchange_internal_id.as_str(),
                     balancing_process_index,
-                    balancing_reference_exchange_internal_id: &edge
-                        .balancing_reference_exchange_internal_id,
+                    balancing_reference_exchange_internal_id: edge
+                        .balancing_reference_exchange_internal_id
+                        .as_str(),
                     residual_coefficient: edge.residual_coefficient,
                     reference_coefficient: edge.reference_coefficient,
                     routing_weight: edge.routing_weight,
@@ -1708,13 +1711,34 @@ where
     F: FnMut(T) -> anyhow::Result<()>,
 {
     let decoder = GzDecoder::new(File::open(path)?);
+    let mut reader = BufReader::new(decoder);
+    let mut line = Vec::new();
     let mut count = 0_u64;
-    for line in BufReader::new(decoder).lines() {
-        let line = line?;
+    loop {
+        line.clear();
+        // Allow a full record plus CRLF, even if the compressed input has no delimiter.
+        let read = reader
+            .by_ref()
+            .take(MAX_NDJSON_LINE_BYTES + 2)
+            .read_until(b'\n', &mut line)?;
+        if read == 0 {
+            break;
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+        }
+        anyhow::ensure!(
+            line.len() as u64 <= MAX_NDJSON_LINE_BYTES,
+            "gzip NDJSON line exceeds 64 MiB limit"
+        );
+        let line = std::str::from_utf8(&line)?;
         if line.trim().is_empty() {
             continue;
         }
-        visitor(serde_json::from_str(&line)?)?;
+        visitor(serde_json::from_str(line)?)?;
         count = count.saturating_add(1);
     }
     Ok(count)
@@ -2510,6 +2534,29 @@ mod tests {
         snapshot_index::{SnapshotImpactMapEntry, SnapshotProcessMapEntry},
     };
 
+    #[test]
+    fn gzip_ndjson_rejects_oversized_unterminated_line_before_visiting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("records.gz");
+        let mut gzip = GzEncoder::new(File::create(&path).unwrap(), Compression::fast());
+        gzip.write_all(b"\r\n1\r\n2").unwrap();
+        std::io::copy(
+            &mut std::io::repeat(b' ').take(MAX_NDJSON_LINE_BYTES),
+            &mut gzip,
+        )
+        .unwrap();
+        gzip.finish().unwrap();
+
+        let mut seen = Vec::new();
+        let error = visit_gzip_ndjson(&path, |value: u8| {
+            seen.push(value);
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(seen, [1]);
+        assert!(error.to_string().contains("NDJSON line exceeds 64 MiB"));
+    }
+
     fn reviewed_impact(method_index: usize, impact_index: i32) -> SnapshotImpactMapEntry {
         let (method_id, version, _) = RELEASE_METHOD_IDENTITIES[method_index];
         SnapshotImpactMapEntry {
@@ -2994,9 +3041,12 @@ mod tests {
                 .join("downloads")
                 .exists()
         );
-        let processes =
-            exports::load_processes(&built.artifacts, built.manifest.snapshot.process_count)
-                .unwrap();
+        let processes = exports::load_processes(
+            &built.artifacts,
+            built.manifest.snapshot.process_count,
+            &crate::resource::CancellationToken::default(),
+        )
+        .unwrap();
         let impacts = exports::load_impacts(&built.artifacts).unwrap();
         let downloads = build_calculation_downloads(
             built.manifest_path.parent().unwrap(),
