@@ -4,8 +4,8 @@ use super::{
     CalculationDownloadArtifactRef, LCI_EXPORT_HEADERS, LocalCalculationBundleArtifact,
     LocalCalculationDownloadArtifact, ObjectStoreClient, OwnedInventoryRecord, ReleaseImpact,
     ReleaseProcessRecord, artifacts_of_kind, bundle_content_hash, canonical_json_bytes, lci_row,
-    local_download, require_record_count, validate_sha256, visit_gzip_ndjson, write_csv_row,
-    write_lci_parquet, write_lcia_csv_zip, write_lcia_xlsx,
+    local_download, matrix_report_xlsx, require_record_count, validate_sha256, visit_gzip_ndjson,
+    write_csv_row, write_lci_parquet, write_lcia_csv_zip, write_lcia_xlsx,
 };
 use crate::{resource::CancellationToken, storage::ObjectTransferOptions};
 use flate2::{Compression, GzBuilder, write::GzEncoder};
@@ -36,7 +36,23 @@ pub enum ExportFormat {
     Csv,
     LciaXlsx,
     LciaCsv,
+    MatrixReportXlsx,
     Audit,
+}
+
+impl ExportFormat {
+    fn needs(self, kind: &str) -> bool {
+        kind == "process_axis"
+            || match self {
+                Self::Audit => true,
+                Self::Parquet | Self::Csv => kind == "lci",
+                Self::LciaXlsx | Self::LciaCsv => matches!(kind, "method_axis" | "lcia"),
+                Self::MatrixReportXlsx => matches!(
+                    kind,
+                    "method_axis" | "technosphere_edges" | "lcia" | "coverage" | "source_closure"
+                ),
+            }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,6 +225,27 @@ struct PreparedSources {
     process_count: usize,
 }
 
+fn validate_source_paths(manifest: &CalculationBundleManifest) -> anyhow::Result<()> {
+    let mut paths = BTreeSet::new();
+    for metadata in &manifest.artifacts {
+        // Check the raw key too: Path normalizes repeated separators and interior dots.
+        let raw = metadata.path.as_str();
+        let path = Path::new(raw);
+        anyhow::ensure!(
+            raw.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+                && raw.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                && !path.is_absolute()
+                && path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+                && paths.insert(raw),
+            "invalid export source path"
+        );
+    }
+    Ok(())
+}
+
 async fn load_sources(
     store: &ObjectStoreClient,
     request: &ExportRequest,
@@ -248,35 +285,18 @@ async fn load_sources(
             && manifest.artifacts.len() == request.bundle.artifact_count,
         "export source bundle binding mismatch"
     );
+    // Preflight the entire manifest before creating or requesting any shard.
+    validate_source_paths(&manifest)?;
     let mut artifacts = Vec::new();
-    let mut paths = BTreeSet::new();
     for metadata in &manifest.artifacts {
-        // Never accept absolute paths, traversal, duplicate files or arbitrary object URLs.
-        let path = Path::new(&metadata.path);
-        anyhow::ensure!(
-            !path.is_absolute()
-                && path
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_)))
-                && paths.insert(metadata.path.clone()),
-            "invalid export source path"
-        );
-        let needed = request.format == ExportFormat::Audit
-            || metadata.kind == "process_axis"
-            || matches!(request.format, ExportFormat::Parquet | ExportFormat::Csv)
-                && metadata.kind == "lci"
-            || matches!(
-                request.format,
-                ExportFormat::LciaCsv | ExportFormat::LciaXlsx
-            ) && matches!(metadata.kind.as_str(), "method_axis" | "lcia");
-        if !needed {
+        if !request.format.needs(&metadata.kind) {
             continue;
         }
         anyhow::ensure!(
             metadata.byte_size <= MAX_FILE_BYTES,
             "export source shard exceeds limit"
         );
-        let local_path = directory.path().join(path);
+        let local_path = directory.path().join(&metadata.path);
         std::fs::create_dir_all(
             local_path
                 .parent()
@@ -310,11 +330,13 @@ async fn load_sources(
 pub(super) fn load_processes(
     artifacts: &[LocalCalculationBundleArtifact],
     count: usize,
+    cancellation: &CancellationToken,
 ) -> anyhow::Result<Vec<ReleaseProcessRecord>> {
     let mut processes = Vec::new();
     for artifact in artifacts_of_kind(artifacts, "process_axis") {
         let observed =
             visit_gzip_ndjson::<ReleaseProcessRecord, _>(&artifact.local_path, |record| {
+                cancellation.check("calculation_export_process_axis_row")?;
                 processes.push(record);
                 Ok(())
             })?;
@@ -359,7 +381,7 @@ fn generate(
     cancellation: &CancellationToken,
 ) -> anyhow::Result<Vec<LocalCalculationDownloadArtifact>> {
     cancellation.check("calculation_export")?;
-    let processes = load_processes(artifacts, process_count)?;
+    let processes = load_processes(artifacts, process_count, cancellation)?;
     let lci = artifacts_of_kind(artifacts, "lci");
     match format {
         ExportFormat::Csv => write_bounded_lci_csv(
@@ -414,6 +436,13 @@ fn generate(
                 role, "results", name, media, count, path,
             )?])
         }
+        ExportFormat::MatrixReportXlsx => Ok(vec![matrix_report_download(
+            directory,
+            manifest_path,
+            artifacts,
+            &processes,
+            cancellation,
+        )?]),
         ExportFormat::Audit => {
             // Each canonical shard is already independently compressed and hash-bound.
             // Return separate files plus the source manifest; never re-aggregate a giant ZIP.
@@ -442,6 +471,33 @@ fn generate(
             Ok(files)
         }
     }
+}
+
+fn matrix_report_download(
+    directory: &Path,
+    manifest_path: &Path,
+    artifacts: &[LocalCalculationBundleArtifact],
+    processes: &[ReleaseProcessRecord],
+    cancellation: &CancellationToken,
+) -> anyhow::Result<LocalCalculationDownloadArtifact> {
+    let name = "matrix-report.xlsx";
+    let path = directory.join(name);
+    let manifest = serde_json::from_reader(std::io::BufReader::new(File::open(manifest_path)?))?;
+    matrix_report_xlsx::write_matrix_report_xlsx(
+        &path,
+        &manifest,
+        artifacts,
+        processes,
+        cancellation,
+    )?;
+    local_download(
+        "matrix_report_xlsx",
+        "audit_evidence",
+        name,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        u64::try_from(processes.len())?,
+        path,
+    )
 }
 
 fn write_bounded_lci_csv(
@@ -558,6 +614,31 @@ mod tests {
     }
 
     #[test]
+    fn preflight_rejects_noncanonical_paths_before_any_shard_io() {
+        let mut manifest = fixture().manifest;
+        validate_source_paths(&manifest).unwrap();
+        let duplicate = manifest.artifacts[0].path.clone();
+        for path in [
+            "graph/%2e%2e/secret.json",
+            "graph/file?query",
+            "graph/file#fragment",
+            "graph\\secret.json",
+            "graph/file\n",
+            "graph/../secret.json",
+            "graph/./file",
+            "graph//file",
+            "graph/",
+            "/file",
+            "",
+            &duplicate,
+        ] {
+            manifest.artifacts.last_mut().unwrap().path = path.to_owned();
+            let error = validate_source_paths(&manifest).unwrap_err();
+            assert_eq!(error.to_string(), "invalid export source path", "{path:?}");
+        }
+    }
+
+    #[test]
     fn export_defaults_to_parquet_and_computation_has_no_downloads() {
         assert_eq!(ExportFormat::default(), ExportFormat::Parquet);
         let built = fixture();
@@ -567,6 +648,7 @@ mod tests {
             ExportFormat::Csv,
             ExportFormat::LciaCsv,
             ExportFormat::LciaXlsx,
+            ExportFormat::MatrixReportXlsx,
             ExportFormat::Audit,
         ] {
             let out = tempfile::tempdir().unwrap();
@@ -591,6 +673,20 @@ mod tests {
                     1
                 );
             }
+            if format == ExportFormat::MatrixReportXlsx {
+                assert_eq!(json!(format), "matrix_report_xlsx");
+                assert_eq!(files.len(), 1);
+                let metadata = &files[0].metadata;
+                assert_eq!(metadata.role, "matrix_report_xlsx");
+                assert_eq!(metadata.group, "audit_evidence");
+                assert_eq!(metadata.file_name, "matrix-report.xlsx");
+                assert_eq!(
+                    metadata.media_type,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                );
+                assert_eq!(metadata.record_count, 1);
+                assert!(metadata.source_path.is_none());
+            }
             if format == ExportFormat::Audit {
                 assert_eq!(files.len(), built.artifacts.len() + 1);
                 for file in files.iter().skip(1) {
@@ -606,6 +702,58 @@ mod tests {
     }
 
     #[test]
+    fn matrix_report_reads_only_its_evidence_and_requires_an_intact_process_axis() {
+        let mut built = fixture();
+        let format = ExportFormat::MatrixReportXlsx;
+        let mut kinds: Vec<_> = built
+            .artifacts
+            .iter()
+            .map(|a| a.metadata.kind.as_str())
+            .filter(|kind| format.needs(kind))
+            .collect();
+        kinds.sort_unstable();
+        assert_eq!(
+            kinds,
+            [
+                "coverage",
+                "lcia",
+                "method_axis",
+                "process_axis",
+                "source_closure",
+                "technosphere_edges"
+            ]
+        );
+
+        let out = tempfile::tempdir().unwrap();
+        let run = |artifacts: &[LocalCalculationBundleArtifact]| {
+            generate(
+                out.path(),
+                &built.manifest_path,
+                artifacts,
+                1,
+                format,
+                &CancellationToken::default(),
+            )
+        };
+        let i = built
+            .artifacts
+            .iter()
+            .position(|a| a.metadata.kind == "process_axis")
+            .unwrap();
+        let axis = built.artifacts.remove(i);
+        assert!(
+            run(&built.artifacts)
+                .unwrap_err()
+                .to_string()
+                .contains("process axis mismatch")
+        );
+        std::fs::write(&axis.local_path, b"corrupt gzip").unwrap();
+        built.artifacts.push(axis);
+        assert!(run(&built.artifacts).is_err());
+        assert!(!out.path().join("matrix-report.xlsx").exists());
+    }
+
+    #[test]
     fn conversion_observes_cancellation_after_processing_a_row() {
         let built = fixture();
         for (format, stage, name) in [
@@ -618,6 +766,11 @@ mod tests {
                 ExportFormat::LciaXlsx,
                 "calculation_export_lcia_xlsx_row",
                 "lcia-results.xlsx",
+            ),
+            (
+                ExportFormat::MatrixReportXlsx,
+                "calculation_export_matrix_report_xlsx_row",
+                "matrix-report.xlsx",
             ),
             (
                 ExportFormat::Parquet,
@@ -793,7 +946,7 @@ mod tests {
     #[test]
     fn csv_splits_on_actual_escaped_bytes_and_rows_without_loss() {
         let built = fixture();
-        let processes = load_processes(&built.artifacts, 1).unwrap();
+        let processes = load_processes(&built.artifacts, 1, &CancellationToken::default()).unwrap();
         let output = tempfile::tempdir().unwrap();
         let path = output.path().join("source.gz");
         let mut writer = DeterministicGzipNdjsonWriter::create(&path).unwrap();

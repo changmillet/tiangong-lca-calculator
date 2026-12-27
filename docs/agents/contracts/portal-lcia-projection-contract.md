@@ -26,7 +26,7 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
 lastReviewedAt: 2026-12-27
-lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedCommit: ccbd971cf4943f4ff0929f9b6b8592d0ba2140d4
 lastReviewedNote: "Worker #447. The frozen Process and Method axes, value hashes and lease-fenced staging protocol are unchanged."
 related:
   - ../../../AGENTS.md

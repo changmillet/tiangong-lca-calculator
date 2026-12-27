@@ -26,8 +26,8 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-27
-lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
-lastReviewedNote: "Worker #447. Scoped v2 evidence binds the scope digest and pinned method source. Historical fields are ignored during upgrades."
+lastReviewedCommit: ccbd971cf4943f4ff0929f9b6b8592d0ba2140d4
+lastReviewedNote: "Worker #449. Documented the on-demand matrix_report_xlsx export from an immutable Calculation Bundle v2."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -502,7 +502,15 @@ fresh `snapshot_builder` run 也会在 `report_dir` 下尝试写出 `matrix-read
 
 `solve_all_unit` 与 package build 只生成 canonical Calculation Bundle（manifest 与 gzip NDJSON shards）及查询索引；计算就绪不依赖任何下载格式生成或上传。新 Bundle 另冻结很小的 `method_axis`，保存计算实际使用的方法身份、名称和单位，供之后的导出使用，数值算法不变。历史 `tiangong.calculation-download.v1` 文件仍可读取。
 
-`lca.calculation_export.request.v1` 是独立 solver-queue job，payload 为服务端绑定的 `{packageId,bundle,format}`。默认 `parquet`；支持 `csv`、`lcia_xlsx`、`lcia_csv`、`audit`。仅从已完成、hash/size 校验通过的不可变 Bundle 派生，不调用 solver 或读取当前源数据。Parquet 按原 LCI shard 输出；CSV 为独立 `.csv.gz` 文件，每片最多 250,000 条数据行、64 MiB 序列化 CSV（包含表头），上传对象也受 64 MiB 上限保护，gzip level 6 / mtime 0。其他对象上限 512 MiB；清单上限 5 MiB、10,000 个成员。审计直接复用 canonical 对象，清单以 `sourcePath` 保留原始路径映射，不生成或上传整包 ZIP。
+`lca.calculation_export.request.v1` 是独立 solver-queue job，payload 为服务端绑定的 `{packageId,bundle,format}`。默认 `parquet`；支持 `csv`、`lcia_xlsx`、`lcia_csv`、`matrix_report_xlsx`、`audit`。仅从已完成、hash/size 校验通过的不可变 Bundle 派生，不调用 solver 或读取当前源数据。Parquet 按原 LCI shard 输出；CSV 为独立 `.csv.gz` 文件，每片最多 250,000 条数据行、64 MiB 序列化 CSV（包含表头），上传对象也受 64 MiB 上限保护，gzip level 6 / mtime 0。其他对象上限 512 MiB；清单上限 5 MiB、10,000 个成员。审计直接复用 canonical 对象，清单以 `sourcePath` 保留原始路径映射，不生成或上传整包 ZIP。
+
+`matrix_report_xlsx` 从同一份 Bundle v2 生成一个无公式的 `matrix-report.xlsx`，写入 `calculation-exports/<bundle-content-hash>/<job-id>/`。导出清单记录 `role=matrix_report_xlsx`、`group=audit_evidence`，`recordCount` 为过程数 N。八张工作表依次展示计算总览、参与过程、风险与缺口、Provider 链接依据、技术矩阵 A、Leontief 矩阵 I−A、解矩阵 X 说明和 LCIA 结果 H。
+
+- N ≤ 10,000 时，A 按供应方行和消费方列累加所有链接的 `activityRequirement`，零值留空。聚合期间最多保存 20,000,000 个不同坐标，超限则导出失败。I−A 保留全部对角线。N 超限时两张方阵表显示规模和跳过原因。X 仅说明稠密规模与替代分析途径。
+- Provider 明细最多展示 100,000 条，超限时优先保留拆分链接（`routingWeight != 1`）。普通链接的样本缓冲区上限为 128 MiB，用尽后仍处理后续拆分链接。抽样不影响矩阵聚合。完整链接见 Audit 的 `graph/technosphere-*.ndjson.gz`。
+- 过程轴必须完整。历史 Bundle 缺少来源、诊断或技术圈分片时，名称与地点留空或相应工作表注明证据缺失。存在未匹配链接但缺少缺口明细时，显示未匹配数量和明细缺失提示。
+- H 分片声明的过程区间须按序且互不重叠，同一过程和方法版本的分值不得重复。方法轴长度须与清单中的 `snapshot.impactCount` 一致。缺少方法轴时按 H 分片首次出现的 UUID 和版本排列方法，只有方法数与清单一致且每个过程都有全部方法的分值时才标为完整。显式零分值写为数字 0，缺失分值留空。
+- 读取分片与写出工作表时逐行检查取消信号。gzip NDJSON 每行解压后最多 64 MiB。工作簿使用 ZIP64，压缩文件写入时执行 512 MiB 上限。
 
 导出有独立 Worker 终态和 `lca.calculation_export.result.v1` 结果；结果绑定原 Bundle hash、manifest hash、job、package、format，并提供逐文件 hash/size/count 和最后上传的 manifest。只有 lease-fenced 完成可发布结果。CPU 转换离开 async executor；租约丢失会取消后续工作，CSV 每行、Parquet 每片检查 cooperative cancellation。导出失败不能撤销计算结果。状态读取不入队；重复显式请求也复用终态，重试必须走已有显式 Worker retry。所有 cached solve 终态同样不得由查询触发新任务，Storage 413 / EntityTooLarge 归类为 `artifact_too_large`、non-retryable。
 - `metrics.graph_readiness`: process/flow/impact scale、A/B/C/M nnz、reference/allocation closure 和 singular risk。
