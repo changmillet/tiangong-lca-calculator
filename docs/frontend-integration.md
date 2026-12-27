@@ -20,9 +20,9 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/edge-function-integration.md
   - docs/review-quality-diagnostic-contract.md
-lastReviewedAt: 2026-11-12
-lastReviewedCommit: d9f41462de4b5d45b2731c19e200c6c523459661
-lastReviewedNote: "Worker #370: reconciled local Model compilation and native packaging with Main Study method/advanced runtime and Linux RSS exit fixes; retained both module families, hosted authorization boundaries and separate platform qualification."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Ordinary solve results remain available per indicator. Study analysis keeps its own frozen facts contract."
 related:
   - AGENTS.md
   - .docpact/config.yaml

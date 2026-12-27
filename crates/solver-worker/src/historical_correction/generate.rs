@@ -372,37 +372,14 @@ pub(super) fn snapshot(context: &Context<'_>, spec: &SnapshotPlan) -> Result<Val
     config.lcia_selection_policy = Some(crate::lcia_nonregional::POLICY.into());
     config.lcia_defaults_sha256 = None;
     index.snapshot_id = spec.snapshot_id;
-    match (
-        index.calculation_evidence.is_some(),
-        &spec.calculation_evidence,
-    ) {
-        (true, Some(bound)) => {
+    match (&index.calculation_evidence, &spec.calculation_evidence) {
+        (Some(prior), Some(bound)) => {
             let new: crate::calculation_evidence::LcaCalculationEvidence =
                 serde_json::from_slice(&read_bound(context.input, bound)?)?;
-            let prior = index
-                .calculation_evidence
-                .as_ref()
-                .context("historical_prior_evidence")?;
-            ensure!(
-                new.schema_version == prior.schema_version
-                    && new.scope_manifest_sha256 == prior.scope_manifest_sha256
-                    && new.lcia_method_factor_source == prior.lcia_method_factor_source,
-                "historical_source_evidence_changed"
-            );
-            let source = &new.lcia_method_factor_source;
-            let coverage = &new.lcia_factor_coverage;
-            ensure!(
-                coverage.source_snapshot_sha256 == source.source_snapshot_sha256
-                    && coverage.method_manifest_sha256 == source.method_manifest_sha256
-                    && coverage.factor_manifest_sha256 == source.factor_manifest_sha256
-                    && coverage.method_identity_manifest_sha256
-                        == source.method_identity_manifest_sha256,
-                "historical_coverage_source_mismatch"
-            );
-            crate::calculation_evidence::ensure_no_fatal_lcia_coverage_counts(&coverage.counts)?;
-            index.calculation_evidence = Some(new);
+            // Bind the archived scope and method source, which can predate the current release.
+            ensure!(&new == prior, "historical_source_evidence_changed");
         }
-        (false, None) => {}
+        (None, None) => {}
         _ => anyhow::bail!("historical_evidence_generation_mode"),
     }
     let mut coverage = original.coverage;
@@ -418,40 +395,6 @@ pub(super) fn snapshot(context: &Context<'_>, spec: &SnapshotPlan) -> Result<Val
         &canonical(&flow_axis)?,
         &mut files,
     )?;
-    if let Some(bound) = &spec.coverage_gaps {
-        let gap = read_bound(context.input, bound)?;
-        let row = file(
-            context,
-            &root,
-            "snapshot/lcia-uncharacterized-v2.jsonl",
-            "coverage_gaps",
-            &gap,
-            &mut files,
-        )?;
-        let reference = index
-            .calculation_evidence
-            .as_ref()
-            .and_then(|e| e.lcia_factor_coverage.uncharacterized_evidence.as_ref())
-            .context("historical_gap_evidence")?;
-        let rows = gap
-            .split(|b| *b == b'\n')
-            .filter(|line| !line.is_empty())
-            .count();
-        ensure!(
-            reference.artifact_url == row["url"].as_str().context("historical_gap_url")?
-                && reference.artifact_sha256 == bound.sha256
-                && reference.record_count == u64::try_from(rows)?,
-            "historical_gap_binding"
-        );
-    }
-    ensure!(
-        index.calculation_evidence.as_ref().is_none_or(|e| e
-            .lcia_factor_coverage
-            .uncharacterized_evidence
-            .is_none()
-            || spec.coverage_gaps.is_some()),
-        "historical_missing_gap_file"
-    );
     let source_file = file(
         context,
         &root,

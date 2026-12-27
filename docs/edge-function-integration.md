@@ -24,9 +24,9 @@ checkPaths:
   - crates/solver-worker/src/bin/review_quality_diagnostic_runner.rs
   - crates/**
   - supabase/migrations/**
-lastReviewedAt: 2026-11-12
-lastReviewedCommit: d9f41462de4b5d45b2731c19e200c6c523459661
-lastReviewedNote: "Worker #370: reconciled local Model compilation and native packaging with Main Study method/advanced runtime and Linux RSS exit fixes; retained both module families, hosted authorization boundaries and separate platform qualification."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Edge binds the scope and method source for v2 builds and solves. Legacy extra fields are optional."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -145,11 +145,11 @@ Header 建议：
 3. 选择 `snapshot_id`：
    - 若请求显式给出，校验存在且可用。
    - 否则读 `lca_active_snapshots(scope='prod')`。
-   - `data_scope=public_plus_owner_draft` 时，Edge 必须使用 `lca.build_snapshot.request.v2` 创建独立 snapshot family：只传 public `state_code=100` 与当前 actor `state_code=0`，并携带 frozen scope manifest、method/factor source contract 和 factor-coverage contract。不能复用 legacy `100..199 + all owner states` snapshot。
+   - `data_scope=public_plus_owner_draft` 时，Edge 必须使用 `lca.build_snapshot.request.v2` 创建独立 snapshot family：只传 public `state_code=100` 与当前 actor `state_code=0`，并携带 `scope_manifest`、`scope_manifest_sha256` 和 `lcia_method_factor_source`（`lca.method_factor_source.request.v2`）。不能复用 legacy `100..199 + all owner states` snapshot。
 4. 构造求解负载：
    - `demand_mode=single`：构造 `rhs`（长度 = `process_count`，只在目标 index 赋值 `amount`）。
    - `demand_mode=all_unit`：构造 `solve_all_unit` payload（不在 Edge 侧生成整块 `rhs_batch`）。
-   - 对 `public_plus_owner_draft`，先从 `snapshot-index-v1.json.calculation_evidence` 读取并校验 `lca.calculation_evidence.v2`，再原样写入 `calculation_evidence_binding`；分别使用 `lca.solve_one.request.v2`、`lca.solve_all_unit.request.v2` 或 `lca.contribution_path.request.v2`。证据缺失、scope hash 漂移、static-bundle source/identity hash 非法、25-method matrix 成员或计数不一致、coverage 状态与 gap/artifact 不一致时返回冲突，不入队 v1 fallback。
+   - 对 `public_plus_owner_draft`，先从 `snapshot-index-v1.json.calculation_evidence` 读取并校验 `lca.calculation_evidence.v2`，将证据版本、范围摘要和方法来源写入 `calculation_evidence_binding`；分别使用 `lca.solve_one.request.v2`、`lca.solve_all_unit.request.v2` 或 `lca.contribution_path.request.v2`。证据缺失、范围摘要与请求人不符，或 `lca.method_factor_source.snapshot.v2` 的版本、哈希或方法数校验失败时返回冲突，禁止降级为 v1。
 5. 生成：
    - `request_key`（标准化请求哈希）
    - `idempotency_key`（优先 header，否则退化为 `user_id + request_key`）
@@ -164,7 +164,9 @@ Header 建议：
 
 worker 侧以 `private.worker_jobs` 为任务生命周期事实，并继续推进 domain/cache 表：`private.lca_result_cache` 从 `pending -> running -> ready`（或失败时 `failed`）。终态写回时会把 `private.lca_results`、`private.lca_result_cache`、`private.lca_latest_all_unit_results`、`private.lca_factorization_registry` 中可关联的 rows 回填到同一个 `worker_job_id`。
 
-`public_plus_owner_draft` 是 fail-closed 协议：Edge 负责生产和预校验证据，worker 仍会独立验证 payload、process/flow 数据库行可见性、reviewed static LCIA bundle、snapshot-index evidence 与 solve binding。scope manifest 只覆盖 processes/flows；LCIA 来源是 actor-independent、hash-bound 的 25-method cache bundle。Edge 只能发送固定相对清单路径、最终 raw SHA 和完全相同的 embedded manifest，不能发送 URL。worker 从可信配置的 HTTPS base（或本地验证目录）取文件，验证大小、全部哈希、alias、方法成员和 factor 数值后参与计算。coverage 按 method/exchange pair 统计；任一方法缺 factor 都保持 `incomplete_coverage_not_zero` 和外置 JSONL 证据，不能被 UI 当成“完整的零影响”。
+`public_plus_owner_draft` 是 fail-closed 协议：Edge 负责生产和预校验证据，worker 仍会独立验证 payload、process/flow 数据库行可见性、reviewed static LCIA bundle、snapshot-index evidence 与 solve binding。scope manifest 只覆盖 processes/flows；LCIA 来源是 actor-independent、hash-bound 的 25-method cache bundle。Edge 只能发送固定相对清单路径、最终 raw SHA 和完全相同的 embedded manifest，不能发送 URL。worker 从可信配置的 HTTPS base（或本地验证目录）取文件，验证大小、全部哈希、alias、方法成员和 factor 数值后参与计算。
+
+多方法 LCIA 中，基本流在无关方法中没有特征化因子是正常现象，不构成因子缺口。Edge 无需提交逐交换、逐方法的统计要求，也无需检查对应的报告文件。滚动升级期间，worker 会忽略旧请求和历史证据中的这类附加字段，仍严格校验范围和方法来源。
 
 LCIA result package 构建走同一个 `worker_jobs(worker_queue=solver)` 生命周期，但不是普通 `/lca/solve` 请求。Edge 的 data product manager command 应先通过数据库 command 解析权限、published-only eligibility 和默认 impact category，再 enqueue `job_kind=lcia_result.package_build` / `payload_schema_version=lcia_result.package_build.request.v1`。payload 使用数据库返回的 `buildId`、`requestedBy`、`coverageMode`、`inputManifest`、`inputManifestHash`、`eligibleInputCount`、`includedInputCount`、`lciaMethodSet` 和可选 `defaultImpactCategory`；worker 只消费 `stateCode/state_code` 精确为 `100` 的公共数值 manifest 输入；预留段 `101..199`（含已发布 Result `120`）不再表示计算资格，携带这些状态的 manifest 会在构建前 fail closed。worker 完成后用 service-role DB 连接调用 `private.cmd_lcia_result_package_mark_ready(...)` 固化 `lcia_result_packages` preview package；发布仍由 Edge manager command 调用数据库 publish RPC 完成。
 

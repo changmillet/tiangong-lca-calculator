@@ -336,7 +336,7 @@ mod tests {
                 original_release: bound(),
                 source_closure: bound(),
                 calculation_evidence: None,
-                coverage_gaps: None,
+                legacy_gap_file: None,
                 records: [("2".repeat(64), record)].into(),
                 original_method_material: std::collections::BTreeMap::new(),
             }],
@@ -359,6 +359,26 @@ mod tests {
             object_base(&checked).unwrap(),
             "https://objects.example.org/storage/v1/s3/worker-results/scoped-corrections/"
         );
+    }
+    #[test]
+    fn historical_snapshot_plan_ignores_only_the_legacy_gap_file() {
+        let plan = example_plan();
+        let expected = serde_json::to_value(&plan).unwrap();
+        let mut legacy = expected.clone();
+        legacy["snapshots"][0]["coverage_gaps"] = json!({
+            "path": "inputs/retired.jsonl", "sha256": "a".repeat(64), "bytes": 42
+        });
+        let bytes = serde_json::to_vec(&legacy).unwrap();
+        let restored = validate_plan(
+            &bytes,
+            &crate::calculation_evidence::sha256_bytes(&bytes),
+            &object_base(&plan).unwrap(),
+        )
+        .expect("the old file reference does not require a gap file");
+        assert_eq!(serde_json::to_value(restored).unwrap(), expected);
+
+        legacy["snapshots"][0]["human_approval"] = json!("APPROVE");
+        assert!(serde_json::from_value::<GenerationPlan>(legacy).is_err());
     }
     #[test]
     fn plan_byte_substitution_and_unknown_authority_fields_are_rejected() {

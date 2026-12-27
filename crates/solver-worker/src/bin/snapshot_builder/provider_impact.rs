@@ -879,8 +879,6 @@ async fn evaluate_phase(
         1e-12,
         false,
         &[],
-        &compiled.lcia_exchange_observations,
-        false,
         &compiled.active_lcia_factors,
         MatrixReadinessPolicy {
             run_factorization: false,

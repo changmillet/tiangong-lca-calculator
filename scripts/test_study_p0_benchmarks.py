@@ -61,10 +61,13 @@ class StudyP0BenchmarksTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "normalization"):
             checker.check_allocation(case)
 
-    def test_missing_factor_cannot_be_labeled_zero(self):
-        self.fixture["diagnosticCases"][3]["expected"] = "characterized_zero"
-        with self.assertRaisesRegex(ValueError, "diagnostic"):
-            self.check()
+    def test_unrelated_emission_stays_in_inventory_without_changing_impacts(self):
+        case = next(row for row in self.fixture["systems"] if row["id"] == "method-specific-emissions")
+        case["B"][2][0] = case["expected"]["g"][2] = "42"
+        checker.check_system(case)
+        case["C"][0][2] = "1"
+        with self.assertRaisesRegex(ValueError, "Cg != h"):
+            checker.check_system(case)
 
     def test_unit_label_cannot_replace_versioned_unit_evidence(self):
         case = copy.deepcopy(self.fixture["diagnosticCases"][1])

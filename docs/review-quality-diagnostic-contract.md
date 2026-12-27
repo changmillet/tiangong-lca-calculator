@@ -28,9 +28,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Verified review-only state admission remains separate from the ordinary scope."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Review diagnostics continue to use the joint no-LCIA matrix and existing readiness metrics."
 related:
   - AGENTS.md
   - .docpact/config.yaml

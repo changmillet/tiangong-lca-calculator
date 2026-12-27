@@ -431,14 +431,8 @@
           "expectedContribution": "1092.8"
         }
       ],
-      "uncharacterizedExchangeIds": [
-        "4",
-        "5",
-        "6"
-      ],
-      "coverageStatus": "incomplete_coverage_not_zero",
       "expectedCharacterizedSubtotal": "1092.8",
-      "resultKind": "direct-characterized-subtotal; not a complete LCIA category score"
+      "resultKind": "direct-characterized-subtotal"
     },
     {
       "id": "b5c611c6-def3-11e6-bf01-fe55135034f3",
@@ -478,13 +472,8 @@
           "expectedContribution": "1.18548"
         }
       ],
-      "uncharacterizedExchangeIds": [
-        "4",
-        "7"
-      ],
-      "coverageStatus": "incomplete_coverage_not_zero",
       "expectedCharacterizedSubtotal": "1.796202",
-      "resultKind": "direct-characterized-subtotal; not a complete LCIA category score"
+      "resultKind": "direct-characterized-subtotal"
     }
   ],
   "independentDerivation": [
@@ -492,7 +481,7 @@
     "Climate known contribution: 1092.8 kg fossil CO2 * 1 kg CO2 eq/kg = 1092.8 kg CO2 eq per 1000 kg product",
     "Acidification known subtotal: 0.4662 kg SO2 * 1.31 + 1.602 kg NOx * 0.74 = 0.610722 + 1.18548 = 1.796202 mol H+ eq per 1000 kg product",
     "Each of 37 regional records is an alternative; select one source default for SO2 and one for NOx, never their sum",
-    "Uncharacterized flows remain unknown; none contributes an invented numerical zero"
+    "Each method selects its own applicable emission factors. All four emissions remain in the direct inventory."
   ],
   "qualityFindings": [
     {
@@ -514,11 +503,6 @@
       "code": "NUMERIC_REFERENCE_UNITS_ONLY",
       "observation": "Electricity Flow reference unit resolves to MJ; source electricity amount is 357.48",
       "disposition": "Preserve 357.48 MJ; do not guess kWh or reinterpret original-paper units"
-    },
-    {
-      "code": "METHOD_COVERAGE_INCOMPLETE",
-      "observation": "Climate characterizes 1 of 4 reported elementary outputs; acidification characterizes 2 of 4",
-      "disposition": "Report characterized contributions/subtotals and explicit unknowns, not complete LCIA category totals"
     }
   ]
 }

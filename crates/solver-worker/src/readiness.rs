@@ -16,7 +16,6 @@ use solver_core::{
 };
 use uuid::Uuid;
 
-use crate::calculation_evidence::LciaFactorCoverageCounts;
 use crate::compiled_graph::{
     CompiledGraph, CompiledProviderCandidate, CompiledProviderCandidateEligibility,
     CompiledProviderDecision, CompiledProviderDecisionKind, CompiledProviderFailureReason,
@@ -109,8 +108,6 @@ pub struct MatrixReadinessInput {
     pub payload: ModelSparseData,
     #[serde(default)]
     pub compiled_graph: Option<CompiledGraph>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lcia_factor_coverage: Option<LciaFactorCoverageCounts>,
     #[serde(default)]
     pub policy: MatrixReadinessPolicy,
 }
@@ -739,48 +736,6 @@ fn add_graph_findings(
                 "c_nnz": coverage.matrix_scale.c_nnz
             }),
         );
-    }
-    if let Some(lcia_coverage) = &input.lcia_factor_coverage {
-        if lcia_coverage.unsupported_direction > 0 {
-            push_blocker(
-                blockers,
-                "lcia_factor_coverage_unsupported_direction",
-                "LCIA factor coverage encountered elementary exchanges with unsupported or missing direction".to_owned(),
-                json!({
-                    "unsupported_direction": lcia_coverage.unsupported_direction,
-                    "invalid": lcia_coverage.invalid,
-                    "unmatched": lcia_coverage.unmatched,
-                    "matched": lcia_coverage.matched
-                }),
-            );
-        }
-        if lcia_coverage.invalid > 0 {
-            push_blocker(
-                blockers,
-                "lcia_factor_coverage_invalid_amount",
-                "LCIA factor coverage encountered elementary exchanges with invalid or non-finite amounts".to_owned(),
-                json!({
-                    "unsupported_direction": lcia_coverage.unsupported_direction,
-                    "invalid": lcia_coverage.invalid,
-                    "unmatched": lcia_coverage.unmatched,
-                    "matched": lcia_coverage.matched
-                }),
-            );
-        }
-        if lcia_coverage.unmatched > 0
-            && lcia_coverage.unsupported_direction == 0
-            && lcia_coverage.invalid == 0
-        {
-            findings.push(finding(
-                "lcia_factor_coverage_unmatched",
-                FindingSeverity::Info,
-                "some elementary exchange-method pairs have no characterization factor; unmatched flows are recorded in coverage evidence and do not block publish readiness",
-                json!({
-                    "unmatched": lcia_coverage.unmatched,
-                    "matched": lcia_coverage.matched
-                }),
-            ));
-        }
     }
     if coverage.matrix_scale.b_nnz == 0 {
         findings.push(finding(
@@ -1654,72 +1609,6 @@ mod tests {
     }
 
     #[test]
-    fn readiness_separates_fatal_lcia_coverage_gaps_from_normal_unmatched_flows() {
-        let mut unmatched_only = fixture_input(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            true,
-        );
-        unmatched_only.lcia_factor_coverage =
-            Some(crate::calculation_evidence::LciaFactorCoverageCounts {
-                matched: 90,
-                unmatched: 10,
-                invalid: 0,
-                unsupported_direction: 0,
-            });
-        let unmatched_report = verify_matrix_readiness(&unmatched_only);
-        assert_eq!(unmatched_report.status, ReadinessStatus::Passed);
-        assert_eq!(unmatched_report.next_action, "publish_ready");
-        assert_eq!(
-            unmatched_report.blockers,
-            [] as [crate::readiness::ReadinessFinding; 0]
-        );
-        assert!(unmatched_report.findings.iter().any(|item| {
-            item.code == "lcia_factor_coverage_unmatched" && item.severity == FindingSeverity::Info
-        }));
-
-        let mut unsupported_direction = unmatched_only.clone();
-        unsupported_direction.lcia_factor_coverage =
-            Some(crate::calculation_evidence::LciaFactorCoverageCounts {
-                matched: 90,
-                unmatched: 8,
-                invalid: 0,
-                unsupported_direction: 2,
-            });
-        let unsupported_report = verify_matrix_readiness(&unsupported_direction);
-        assert_eq!(unsupported_report.status, ReadinessStatus::Failed);
-        assert_eq!(
-            unsupported_report.next_action,
-            "repair_lcia_factors_then_recheck"
-        );
-        assert!(unsupported_report.blockers.iter().any(|item| {
-            item.code == "lcia_factor_coverage_unsupported_direction"
-                && item.severity == FindingSeverity::Blocker
-        }));
-
-        let mut invalid_amount = unmatched_only;
-        invalid_amount.lcia_factor_coverage =
-            Some(crate::calculation_evidence::LciaFactorCoverageCounts {
-                matched: 90,
-                unmatched: 7,
-                invalid: 3,
-                unsupported_direction: 0,
-            });
-        let invalid_report = verify_matrix_readiness(&invalid_amount);
-        assert_eq!(invalid_report.status, ReadinessStatus::Failed);
-        assert_eq!(
-            invalid_report.next_action,
-            "repair_lcia_factors_then_recheck"
-        );
-        assert!(invalid_report.blockers.iter().any(|item| {
-            item.code == "lcia_factor_coverage_invalid_amount"
-                && item.severity == FindingSeverity::Blocker
-        }));
-    }
-
-    #[test]
     fn diagonal_guard_nonpositive_is_never_waived() {
         let mut input = fixture_input(
             Uuid::new_v4(),
@@ -2403,7 +2292,6 @@ mod tests {
                 matching_stats: CompiledMatchingStats::default(),
                 release_evidence: None,
             }),
-            lcia_factor_coverage: None,
             policy: MatrixReadinessPolicy::default(),
         }
     }

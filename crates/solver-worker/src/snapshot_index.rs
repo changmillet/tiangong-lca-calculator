@@ -12,7 +12,7 @@ pub struct SnapshotIndexDocument {
     pub impact_count: i32,
     pub process_map: Vec<SnapshotProcessMapEntry>,
     pub impact_map: Vec<SnapshotImpactMapEntry>,
-    /// Exact scope, method-source, and factor-coverage proof for versioned snapshots.
+    /// Exact scope and method-source binding for versioned snapshots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calculation_evidence: Option<LcaCalculationEvidence>,
 }

@@ -27,9 +27,9 @@ checkPaths:
   - docs/agents/contracts/scope-closure-external-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-result.v1.schema.json
   - docs/agents/contracts/scope-closure-provider-owned-result.v1.schema.json
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: 1bce71de8bcca96500435e974d0cf868e7eb0bb8
-lastReviewedNote: "Worker #302. Verified that the certificate-owned frozen axis and administrative evidence retain their current semantics."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Closure partitions, administrative issue evidence and publication limits remain unchanged."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

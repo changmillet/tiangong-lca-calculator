@@ -231,7 +231,71 @@
       },
       "derivation": [
         "a=1; explicit negative source amount remains -2; Input/Output does not itself flip biosphere sign",
-        "explicit C[0,1]=0 is known zero; missing factors are a separate diagnostic case"
+        "C[0,1] is an explicit zero factor. Each method uses its own row of C."
+      ]
+    },
+    {
+      "id": "method-specific-emissions",
+      "covers": [
+        "multi-method-lcia",
+        "sparse-characterization"
+      ],
+      "activities": [
+        {
+          "instanceId": "a",
+          "sourceProcessId": "source-a",
+          "sourceVersion": "01.00.000"
+        }
+      ],
+      "A": [
+        [
+          "0"
+        ]
+      ],
+      "B": [
+        [
+          "10"
+        ],
+        [
+          "2"
+        ],
+        [
+          "3"
+        ]
+      ],
+      "C": [
+        [
+          "1",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "131/100",
+          "0"
+        ]
+      ],
+      "y": [
+        "1"
+      ],
+      "expected": {
+        "x": [
+          "1"
+        ],
+        "g": [
+          "10",
+          "2",
+          "3"
+        ],
+        "h": [
+          "10",
+          "131/50"
+        ]
+      },
+      "derivation": [
+        "One activity emits 10 units of CO2, 2 of SO2 and 3 of N2.",
+        "Climate change uses CO2 only (10 * 1 = 10). Acidification uses SO2 only (2 * 1.31 = 2.62).",
+        "N2 stays in the inventory. Neither method selects a factor for it."
       ]
     }
   ],
@@ -544,74 +608,6 @@
         }
       },
       "expected": "reference_unit_missing"
-    },
-    {
-      "id": "missing-factor",
-      "covers": [
-        "missing-factor"
-      ],
-      "inventory": {
-        "flow": "co2",
-        "version": "01.00.000",
-        "direction": "Output"
-      },
-      "factor": null,
-      "expected": "incomplete_coverage_not_zero"
-    },
-    {
-      "id": "factor-revision-mismatch",
-      "covers": [
-        "missing-factor",
-        "flow-version"
-      ],
-      "inventory": {
-        "flow": "co2",
-        "version": "02.00.000",
-        "direction": "Output"
-      },
-      "factor": {
-        "flow": "co2",
-        "version": "01.00.000",
-        "direction": "Output",
-        "value": "1"
-      },
-      "expected": "incomplete_coverage_not_zero"
-    },
-    {
-      "id": "factor-direction-mismatch",
-      "covers": [
-        "missing-factor"
-      ],
-      "inventory": {
-        "flow": "co2",
-        "version": "01.00.000",
-        "direction": "Input"
-      },
-      "factor": {
-        "flow": "co2",
-        "version": "01.00.000",
-        "direction": "Output",
-        "value": "1"
-      },
-      "expected": "incomplete_coverage_not_zero"
-    },
-    {
-      "id": "explicit-zero-factor",
-      "covers": [
-        "known-zero-factor"
-      ],
-      "inventory": {
-        "flow": "co2",
-        "version": "01.00.000",
-        "direction": "Output"
-      },
-      "factor": {
-        "flow": "co2",
-        "version": "01.00.000",
-        "direction": "Output",
-        "value": "0"
-      },
-      "expected": "characterized_zero"
     }
   ]
 }

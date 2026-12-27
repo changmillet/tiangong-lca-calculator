@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/signed_flow.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
-lastReviewedNote: "Worker #304. 剪枝前的证据只还原决策过程，不调整地区份额、来源门禁或供应者选择。"
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. 技术系统交换仍沿用原有的地区权重和供应地区锚点。"
 related:
   - AGENTS.md
   - docs/agents/repo-architecture.md

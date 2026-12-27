@@ -315,8 +315,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.flows.len(), 2);
-        assert_eq!(result.biosphere[0].value, -f64::from_bits(1));
-        assert_eq!(result.characterization[0].value, 1e-24);
+        assert_eq!(
+            result.biosphere[0].value.to_bits(),
+            (-f64::from_bits(1)).to_bits()
+        );
+        assert_eq!(
+            result.characterization[0].value.to_bits(),
+            1e-24_f64.to_bits()
+        );
     }
     #[test]
     fn cancellation_removes_only_exact_zero_without_removing_the_axis() {

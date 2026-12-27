@@ -165,12 +165,9 @@ pub enum JobPayload {
         /// Canonical SHA-256 of `scope_manifest`.
         #[serde(default)]
         scope_manifest_sha256: Option<String>,
-        /// Required database LCIA method/factor source contract.
+        /// Required reviewed static LCIA method/factor source for versioned builds.
         #[serde(default)]
         lcia_method_factor_source: Option<Value>,
-        /// Required factor-coverage evidence contract.
-        #[serde(default)]
-        lcia_factor_coverage_contract: Option<Value>,
         /// Explicit request roots (`<process_id, version>`) for request-scoped graph builds.
         #[serde(default)]
         request_roots: Option<Vec<RequestRootProcess>>,
@@ -215,10 +212,10 @@ pub enum JobPayload {
         coverage_mode: String,
         /// Published-only predicate used to resolve the package inputs.
         #[serde(default)]
-        input_status_filter: Option<Value>,
+        input_status_filter: Option<Box<Value>>,
         /// Eligibility definition captured by the database request RPC.
         #[serde(default)]
-        eligibility_definition: Option<Value>,
+        eligibility_definition: Option<Box<Value>>,
         /// Total current eligible input count at request time.
         eligible_input_count: i32,
         /// Number of inputs included in this package build.
@@ -235,7 +232,7 @@ pub enum JobPayload {
         default_impact_category: Option<String>,
         /// Post-processing manifest, no-op for the MVP package build.
         #[serde(default)]
-        postprocess_manifest: Option<Value>,
+        postprocess_manifest: Option<Box<Value>>,
         /// Scope-closure certificate consumed without re-running administrative closure.
         #[serde(default)]
         closure_check_id: Option<Uuid>,

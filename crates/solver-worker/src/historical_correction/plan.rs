@@ -38,7 +38,9 @@ pub struct SnapshotPlan {
     pub original_release: BoundFile,
     pub source_closure: BoundFile,
     pub calculation_evidence: Option<BoundFile>,
-    pub coverage_gaps: Option<BoundFile>,
+    /// Accepted only when reading older plans. Never retain a file locator.
+    #[serde(default, rename = "coverage_gaps", skip_serializing)]
+    pub legacy_gap_file: Option<serde::de::IgnoredAny>,
     pub records: BTreeMap<String, RecordIntent>,
     pub original_method_material: BTreeMap<String, OriginalMethodMaterial>,
 }
