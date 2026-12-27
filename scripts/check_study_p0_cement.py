@@ -114,11 +114,9 @@ def check_cement(fixture: dict) -> None:
     for method in fixture["methods"]:
         prepared = next(row for row in defaults["methods"] if row["method_id"] == method["id"])
         require(method["sourceXmlSha256"] == prepared["source_xml_sha256"], "method XML identity")
-        require(method["coverageStatus"] == "incomplete_coverage_not_zero", "unknown factors cannot be reported as zeros")
         selected = method["selectedFactors"]
-        known = {factor["exchangeId"] for factor in selected}
-        require(len(known) == len(selected) and known < set(emissions), "bounded partial characterization")
-        require(set(method["uncharacterizedExchangeIds"]) == set(emissions) - known, "explicit unknown coverage")
+        exchange_ids = {factor["exchangeId"] for factor in selected}
+        require(len(exchange_ids) == len(selected) and exchange_ids <= set(emissions), "unique direct emission factors")
         subtotal = Fraction()
         for factor in selected:
             exchange = emissions[factor["exchangeId"]]
@@ -133,7 +131,7 @@ def check_cement(fixture: dict) -> None:
             subtotal += contribution
         require(subtotal == Fraction(method["expectedCharacterizedSubtotal"]), "independent subtotal equation")
     findings = {finding["code"] for finding in fixture["qualityFindings"]}
-    require({"REFERENCE_COMMENT_AMOUNT_CONFLICT", "PUBLIC_STATE_AND_SOURCE_WORKFLOW_DIFFER", "PARTICLE_PROXY_AND_DERIVATION_STATUS", "NUMERIC_REFERENCE_UNITS_ONLY", "METHOD_COVERAGE_INCOMPLETE"} <= findings, "source quality findings must remain explicit")
+    require({"REFERENCE_COMMENT_AMOUNT_CONFLICT", "PUBLIC_STATE_AND_SOURCE_WORKFLOW_DIFFER", "PARTICLE_PROXY_AND_DERIVATION_STATUS", "NUMERIC_REFERENCE_UNITS_ONLY"} <= findings, "source quality findings must remain explicit")
 
 
 def verify_source_packet(fixture: dict, packet: Path) -> None:
@@ -205,9 +203,9 @@ def verify_static_sources(fixture: dict, cache: Path, data: Path) -> None:
                     matches.append((index, record))
             selected = [row for row in method["selectedFactors"] if row["exchangeId"] == exchange["id"]]
             if not matches:
-                require(not selected and exchange["id"] in method["uncharacterizedExchangeIds"], "missing source factor remains unknown")
+                require(not selected, "selected factor has no matching source record")
                 cache_row = cached.get(exchange["flow"]["id"] + ":" + exchange["direction"].upper())
-                require(cache_row is None or not any(row["key"] == method["id"] for row in many(cache_row["factor"])), "cache/source missing-factor disagreement")
+                require(cache_row is None or not any(row["key"] == method["id"] for row in many(cache_row["factor"])), "cache contains a factor absent from the method source")
                 continue
             choices = [(index, row) for index, row in matches if not (row.findtext("m:location", namespaces=NS) or "").strip()]
             require(len(choices) == len(selected) == 1, "unique nonregional source default")
@@ -238,7 +236,7 @@ def main() -> None:
             verify_static_sources(fixture, args.static_cache, args.data_root)
     except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError, StopIteration, ET.ParseError) as error:
         parser.exit(1, f"study-p0-cement: FAIL: {type(error).__name__}: {error}\n")
-    print(json.dumps({"status": "passed", "scope": "bounded-real-inventory-and-characterized-subtotals", "processVersion": "01.01.000", "flows": 9, "numericSupportDocuments": 4, "sourcePacketVerified": args.source_packet is not None, "staticSourcesVerified": args.static_cache is not None, "businessPilotQualified": False, "completeLciaScores": False}, sort_keys=True))
+    print(json.dumps({"status": "passed", "scope": "bounded-real-inventory-and-characterized-subtotals", "processVersion": "01.01.000", "flows": 9, "numericSupportDocuments": 4, "sourcePacketVerified": args.source_packet is not None, "staticSourcesVerified": args.static_cache is not None, "businessPilotQualified": False}, sort_keys=True))
 
 
 if __name__ == "__main__":

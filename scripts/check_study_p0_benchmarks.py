@@ -18,15 +18,13 @@ FIXTURES = Path(__file__).resolve().parents[1] / "crates/solver-worker/tests/fix
 PROFILE_ID = "lca.study-deterministic-p0.v1"
 REQUIRED_SYSTEMS = {
     "two-node-cycle", "self-reuse", "repeated-source-independent-instances",
-    "negative-inventory-known-zero",
+    "negative-inventory-known-zero", "method-specific-emissions",
 }
 REQUIRED_ALLOCATIONS = {
     "coproduct-p", "coproduct-q", "input-treatment-reference", "explicit-and-sparse-zero",
 }
 REQUIRED_DIAGNOSTICS = {
     "flow-revision-mismatch", "unit-identity-mismatch", "missing-reference-unit",
-    "missing-factor", "factor-revision-mismatch", "factor-direction-mismatch",
-    "explicit-zero-factor",
 }
 
 
@@ -119,11 +117,6 @@ def check_allocation(case: dict) -> None:
 
 def diagnostic(case: dict) -> str:
     """Fixture vocabulary; these strings do not create new runtime error codes."""
-    if "inventory" in case:
-        inventory, factor = case["inventory"], case["factor"]
-        if factor is None or any(inventory[key] != factor[key] for key in ("flow", "version", "direction")):
-            return "incomplete_coverage_not_zero"
-        return "characterized_zero" if Fraction(factor["value"]) == 0 else "characterized"
     left, right = case["left"], case["right"]
     unit_keys = ("flowPropertyId", "flowPropertyVersion", "unitGroupId", "unitGroupVersion", "referenceUnitId")
     if any(not isinstance(side.get("unit"), dict) or not all(side["unit"].get(key) for key in unit_keys) for side in (left, right)):

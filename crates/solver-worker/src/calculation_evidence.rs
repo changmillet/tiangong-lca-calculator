@@ -13,13 +13,7 @@ pub const METHOD_SOURCE_REQUEST_SCHEMA_VERSION: &str = "lca.method_factor_source
 pub const METHOD_SOURCE_SNAPSHOT_SCHEMA_VERSION: &str = "lca.method_factor_source.snapshot.v2";
 pub const STATIC_CACHE_BUNDLE_SCHEMA_VERSION: &str = "lcia.static_cache_bundle.v1";
 pub const STATIC_CACHE_BUNDLE_MANIFEST_PATH: &str = "lciamethods/cache_manifest.json";
-pub const FACTOR_COVERAGE_CONTRACT_SCHEMA_VERSION: &str = "lcia.method_factor_coverage.contract.v3";
-pub const FACTOR_COVERAGE_EVIDENCE_SCHEMA_VERSION: &str = "lcia.method_factor_coverage.matrix.v1";
 pub const CALCULATION_EVIDENCE_SCHEMA_VERSION: &str = "lca.calculation_evidence.v2";
-pub const UNCHARACTERIZED_ARTIFACT_FORMAT: &str = "lcia-uncharacterized-jsonl:v2";
-pub const MISSING_FACTOR_SEMANTICS: &str = "incomplete_coverage_not_zero";
-pub const COVERAGE_COUNT_UNIT: &str = "exchange_method_pair";
-pub const JSON_SAFE_INTEGER_MAX: u64 = 9_007_199_254_740_991;
 pub const RELEASE_BUNDLE_VERSION: &str = "1.2.5";
 pub const RELEASE_BUNDLE_MANIFEST_SHA256: &str =
     "5973d9693e58c6efc3d1627a091fbbc6fc22af629074391efb1d9f03b7cf3dab";
@@ -177,7 +171,6 @@ pub struct PublicOwnerDraftBuildRequest<'a> {
     pub scope_manifest: Option<&'a Value>,
     pub scope_manifest_sha256: Option<&'a str>,
     pub lcia_method_factor_source: Option<&'a Value>,
-    pub lcia_factor_coverage_contract: Option<&'a Value>,
     pub no_lcia: Option<bool>,
     pub requested_by: Option<Uuid>,
 }
@@ -191,7 +184,6 @@ pub struct ValidatedPublicOwnerDraftScope {
     pub scope_manifest: Value,
     pub scope_manifest_sha256: String,
     pub lcia_method_factor_source: Value,
-    pub lcia_factor_coverage_contract: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,63 +200,12 @@ pub struct LcaMethodFactorSourceSnapshot {
     pub method_count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct LciaFactorCoverageCounts {
-    pub matched: u64,
-    pub unmatched: u64,
-    pub invalid: u64,
-    pub unsupported_direction: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LciaUncharacterizedEvidenceArtifact {
-    pub artifact_url: String,
-    pub artifact_format: String,
-    pub artifact_sha256: String,
-    pub record_count: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LciaMethodFactorCoverage {
-    pub method_id: Uuid,
-    pub method_version: String,
-    pub artifact_locator_id: Uuid,
-    pub counts: LciaFactorCoverageCounts,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LciaFactorCoverageEvidence {
-    pub schema_version: String,
-    pub source_snapshot_sha256: String,
-    pub method_manifest_sha256: String,
-    pub factor_manifest_sha256: String,
-    pub method_identity_manifest_sha256: String,
-    pub count_unit: String,
-    pub key_dimensions: Vec<String>,
-    pub coverage_status: String,
-    pub missing_factor_semantics: String,
-    pub counts: LciaFactorCoverageCounts,
-    pub by_method: Vec<LciaMethodFactorCoverage>,
-    pub uncharacterized_evidence: Option<LciaUncharacterizedEvidenceArtifact>,
-}
-
+/// Versioned binding. Older snapshots and diagnostics can include extra evidence fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LcaCalculationEvidence {
     pub schema_version: String,
     pub scope_manifest_sha256: String,
     pub lcia_method_factor_source: LcaMethodFactorSourceSnapshot,
-    pub lcia_factor_coverage: LciaFactorCoverageEvidence,
-}
-
-/// Exact attributed elementary exchange input, stored once per snapshot for on-demand replay.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LciaExchangeObservation {
-    pub flow_id: Uuid,
-    pub flow_version: String,
-    pub direction: Option<LciaExchangeDirection>,
-    pub direction_label: String,
-    pub exchange_id: String,
-    pub amount: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -288,23 +229,6 @@ impl LciaExchangeDirection {
             Self::Output => crate::signed_flow::SignedFlowDirection::Output,
         }
     }
-}
-
-pub const REPLAY_COVERAGE_SCHEMA_VERSION: &str = "lcia.method_factor_coverage.matrix.v2";
-pub const REPLAY_ARTIFACT_FORMAT: &str = "lcia-coverage-replay-snapshot:v1";
-
-/// One required row in the incomplete-coverage JSONL artifact.
-#[derive(Debug, Clone, Serialize)]
-pub struct LciaUncharacterizedRecord {
-    pub method_id: Uuid,
-    pub method_version: String,
-    pub artifact_locator_id: Uuid,
-    pub flow_uuid: Uuid,
-    pub flow_version: String,
-    pub direction: String,
-    pub exchange_id: String,
-    pub amount: Option<f64>,
-    pub reason: String,
 }
 
 #[must_use]
@@ -408,35 +332,6 @@ fn reviewed_release_bundle_manifest() -> anyhow::Result<Value> {
         ));
     }
     Ok(manifest)
-}
-
-#[must_use]
-pub fn expected_factor_coverage_contract() -> Value {
-    serde_json::json!({
-        "schema_version": FACTOR_COVERAGE_CONTRACT_SCHEMA_VERSION,
-        "count_unit": COVERAGE_COUNT_UNIT,
-        "require_non_empty_pair_matrix": true,
-        "match_key": ["method_id", "method_version", "flow_uuid", "direction"],
-        "required_counts": ["matched", "unmatched", "invalid", "unsupported_direction"],
-        "required_uncharacterized_fields": [
-            "method_id",
-            "method_version",
-            "artifact_locator_id",
-            "flow_uuid",
-            "flow_version",
-            "direction",
-            "exchange_id",
-            "amount",
-            "reason",
-        ],
-        "evidence_delivery": "snapshot_replay",
-        "evidence_artifact_format": REPLAY_ARTIFACT_FORMAT,
-        "incomplete_when_any": ["unmatched", "invalid", "unsupported_direction"],
-        "status_field": "coverage_status",
-        "complete_status": "complete",
-        "incomplete_status": "incomplete_coverage",
-        "missing_factor_semantics": MISSING_FACTOR_SEMANTICS,
-    })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -660,13 +555,6 @@ pub fn validate_public_owner_draft_build_request(
         .lcia_method_factor_source
         .ok_or_else(|| anyhow::anyhow!("v2 build requires LCIA method/factor source"))?;
     validate_method_factor_source_request(method_source)?;
-    let expected_coverage = expected_factor_coverage_contract();
-    if request.lcia_factor_coverage_contract != Some(&expected_coverage) {
-        return Err(anyhow::anyhow!(
-            "v2 build LCIA factor coverage contract drift"
-        ));
-    }
-
     Ok(ValidatedPublicOwnerDraftScope {
         actor_user_id,
         include_user_unassigned_only,
@@ -674,11 +562,9 @@ pub fn validate_public_owner_draft_build_request(
         scope_manifest: expected_manifest,
         scope_manifest_sha256: expected_manifest_sha256,
         lcia_method_factor_source: method_source.clone(),
-        lcia_factor_coverage_contract: expected_coverage,
     })
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn validate_calculation_evidence(evidence: &LcaCalculationEvidence) -> anyhow::Result<()> {
     if evidence.schema_version != CALCULATION_EVIDENCE_SCHEMA_VERSION {
         return Err(anyhow::anyhow!("calculation evidence schema mismatch"));
@@ -706,188 +592,7 @@ pub fn validate_calculation_evidence(evidence: &LcaCalculationEvidence) -> anyho
     normalize_sha256(&source.bundle_manifest_sha256)?;
     normalize_sha256(&source.method_identity_manifest_sha256)?;
 
-    let coverage = &evidence.lcia_factor_coverage;
-    if ![
-        FACTOR_COVERAGE_EVIDENCE_SCHEMA_VERSION,
-        REPLAY_COVERAGE_SCHEMA_VERSION,
-    ]
-    .contains(&coverage.schema_version.as_str())
-        || coverage.missing_factor_semantics != MISSING_FACTOR_SEMANTICS
-        || coverage.count_unit != COVERAGE_COUNT_UNIT
-        || coverage.key_dimensions != ["method_id", "method_version", "flow_uuid", "direction"]
-        || coverage.source_snapshot_sha256 != source.source_snapshot_sha256
-        || coverage.method_manifest_sha256 != source.method_manifest_sha256
-        || coverage.factor_manifest_sha256 != source.factor_manifest_sha256
-        || coverage.method_identity_manifest_sha256 != source.method_identity_manifest_sha256
-    {
-        return Err(anyhow::anyhow!("LCIA factor coverage evidence invalid"));
-    }
-    let by_method_total = coverage
-        .by_method
-        .iter()
-        .try_fold(LciaFactorCoverageCounts::default(), |mut total, item| {
-            total.matched = total.matched.checked_add(item.counts.matched)?;
-            total.unmatched = total.unmatched.checked_add(item.counts.unmatched)?;
-            total.invalid = total.invalid.checked_add(item.counts.invalid)?;
-            total.unsupported_direction = total
-                .unsupported_direction
-                .checked_add(item.counts.unsupported_direction)?;
-            Some(total)
-        })
-        .ok_or_else(|| anyhow::anyhow!("LCIA per-method coverage count overflow"))?;
-    if coverage.by_method.len() != usize::try_from(source.method_count)?
-        || by_method_total != coverage.counts
-    {
-        return Err(anyhow::anyhow!(
-            "LCIA per-method coverage totals are inconsistent"
-        ));
-    }
-    let mut expected_method_pair_count = None;
-    for item in &coverage.by_method {
-        let method_pair_count = item
-            .counts
-            .matched
-            .checked_add(item.counts.unmatched)
-            .and_then(|count| count.checked_add(item.counts.invalid))
-            .and_then(|count| count.checked_add(item.counts.unsupported_direction))
-            .ok_or_else(|| anyhow::anyhow!("LCIA method pair count overflow"))?;
-        if expected_method_pair_count
-            .replace(method_pair_count)
-            .is_some_and(|expected| expected != method_pair_count)
-        {
-            return Err(anyhow::anyhow!(
-                "LCIA per-method coverage matrix is truncated or uneven"
-            ));
-        }
-        if method_pair_count > JSON_SAFE_INTEGER_MAX {
-            return Err(anyhow::anyhow!(
-                "LCIA method pair count exceeds the JSON safe-integer range"
-            ));
-        }
-    }
-    let mut method_keys = std::collections::HashSet::new();
-    if coverage.by_method.iter().any(|item| {
-        item.method_version.trim().is_empty()
-            || !method_keys.insert((item.method_id, item.method_version.clone()))
-    }) {
-        return Err(anyhow::anyhow!(
-            "LCIA per-method coverage identities are invalid"
-        ));
-    }
-    let mut identities = coverage
-        .by_method
-        .iter()
-        .map(|item| {
-            serde_json::json!({
-                "method_id": item.method_id,
-                "method_version": item.method_version,
-                "artifact_locator_id": item.artifact_locator_id,
-            })
-        })
-        .collect::<Vec<_>>();
-    identities.sort_by_key(|identity| {
-        (
-            identity["method_id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            identity["method_version"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-    });
-    if canonical_json_sha256(&Value::Array(identities))? != source.method_identity_manifest_sha256 {
-        return Err(anyhow::anyhow!(
-            "LCIA per-method coverage identities differ from source snapshot"
-        ));
-    }
-    let gap_count = coverage
-        .counts
-        .unmatched
-        .checked_add(coverage.counts.invalid)
-        .and_then(|count| count.checked_add(coverage.counts.unsupported_direction))
-        .ok_or_else(|| anyhow::anyhow!("LCIA factor coverage count overflow"))?;
-    let pair_count = coverage
-        .counts
-        .matched
-        .checked_add(gap_count)
-        .ok_or_else(|| anyhow::anyhow!("LCIA factor coverage pair count overflow"))?;
-    if pair_count == 0 || pair_count > JSON_SAFE_INTEGER_MAX {
-        return Err(anyhow::anyhow!(
-            "LCIA factor coverage pair count is empty or exceeds the JSON safe-integer range"
-        ));
-    }
-    let expected_global_pair_count = expected_method_pair_count
-        .ok_or_else(|| anyhow::anyhow!("LCIA per-method coverage matrix is empty"))?
-        .checked_mul(source.method_count)
-        .ok_or_else(|| anyhow::anyhow!("LCIA global pair count overflow"))?;
-    if pair_count != expected_global_pair_count {
-        return Err(anyhow::anyhow!(
-            "LCIA global coverage count differs from method matrix cardinality"
-        ));
-    }
-    match (gap_count, coverage.coverage_status.as_str()) {
-        (0, "complete") => {
-            if coverage.uncharacterized_evidence.is_some() {
-                return Err(anyhow::anyhow!(
-                    "complete LCIA factor coverage must not have a gap artifact"
-                ));
-            }
-        }
-        (1.., "incomplete_coverage") => {
-            let artifact = coverage.uncharacterized_evidence.as_ref().ok_or_else(|| {
-                anyhow::anyhow!("incomplete LCIA factor coverage requires a gap artifact")
-            })?;
-            if artifact.artifact_url.trim().is_empty()
-                || artifact.artifact_format
-                    != if coverage.schema_version == REPLAY_COVERAGE_SCHEMA_VERSION {
-                        REPLAY_ARTIFACT_FORMAT
-                    } else {
-                        UNCHARACTERIZED_ARTIFACT_FORMAT
-                    }
-                || artifact.record_count == 0
-                || artifact.record_count != gap_count
-            {
-                return Err(anyhow::anyhow!(
-                    "LCIA uncharacterized evidence artifact is inconsistent"
-                ));
-            }
-            normalize_sha256(&artifact.artifact_sha256)?;
-        }
-        _ => {
-            return Err(anyhow::anyhow!(
-                "LCIA factor coverage status/count mismatch"
-            ));
-        }
-    }
     Ok(())
-}
-
-/// Separates fatal LCIA factor-coverage gaps (`unsupported_direction > 0`, `invalid > 0`)
-/// from normal uncharacterized elementary flows (`unmatched > 0`).
-pub fn ensure_no_fatal_lcia_coverage_counts(
-    counts: &LciaFactorCoverageCounts,
-) -> anyhow::Result<()> {
-    if counts.unsupported_direction > 0 {
-        return Err(anyhow::anyhow!(
-            "lcia_factor_coverage_unsupported_direction: snapshot LCIA coverage has {} unsupported_direction pairs",
-            counts.unsupported_direction
-        ));
-    }
-    if counts.invalid > 0 {
-        return Err(anyhow::anyhow!(
-            "lcia_factor_coverage_invalid_amount: snapshot LCIA coverage has {} invalid pairs",
-            counts.invalid
-        ));
-    }
-    Ok(())
-}
-
-/// Separates fatal LCIA factor-coverage gaps (`unsupported_direction > 0`, `invalid > 0`)
-/// from normal uncharacterized elementary flows (`unmatched > 0`).
-pub fn ensure_no_fatal_lcia_coverage_gaps(evidence: &LcaCalculationEvidence) -> anyhow::Result<()> {
-    ensure_no_fatal_lcia_coverage_counts(&evidence.lcia_factor_coverage.counts)
 }
 
 /// Enforces exact solve binding and prevents scoped snapshots from falling back to v1.
@@ -911,7 +616,6 @@ pub fn validate_calculation_evidence_binding(
                     "calculation evidence binding differs from snapshot evidence"
                 ));
             }
-            ensure_no_fatal_lcia_coverage_gaps(snapshot)?;
             Ok(Some(snapshot.clone()))
         }
     }
@@ -976,21 +680,20 @@ fn sorted_json(value: &Value) -> Value {
 mod tests {
     use super::*;
 
-    fn valid_build_values(actor: Uuid) -> (Value, String, Value, Value) {
+    fn valid_build_values(actor: Uuid) -> (Value, String, Value) {
         let manifest = expected_scope_manifest(actor);
         let manifest_hash = canonical_json_sha256(&manifest).expect("manifest hash");
         (
             manifest,
             manifest_hash,
             method_factor_source_contract_fixture(),
-            expected_factor_coverage_contract(),
         )
     }
 
     #[test]
     fn validates_exact_public_owner_draft_build_contract() {
         let actor = Uuid::new_v4();
-        let (manifest, hash, method_source, coverage) = valid_build_values(actor);
+        let (manifest, hash, method_source) = valid_build_values(actor);
         let validated = validate_public_owner_draft_build_request(PublicOwnerDraftBuildRequest {
             all_states: Some(false),
             process_states: Some("100"),
@@ -1002,7 +705,6 @@ mod tests {
             scope_manifest: Some(&manifest),
             scope_manifest_sha256: Some(&hash),
             lcia_method_factor_source: Some(&method_source),
-            lcia_factor_coverage_contract: Some(&coverage),
             no_lcia: Some(false),
             requested_by: Some(actor),
         })
@@ -1019,7 +721,6 @@ mod tests {
         let manifest = expected_legacy_scope_manifest(actor);
         let hash = canonical_json_sha256(&manifest).expect("manifest hash");
         let method_source = method_factor_source_contract_fixture();
-        let coverage = expected_factor_coverage_contract();
         let validated = validate_public_owner_draft_build_request(PublicOwnerDraftBuildRequest {
             all_states: Some(false),
             process_states: Some("100"),
@@ -1031,7 +732,6 @@ mod tests {
             scope_manifest: Some(&manifest),
             scope_manifest_sha256: Some(&hash),
             lcia_method_factor_source: Some(&method_source),
-            lcia_factor_coverage_contract: Some(&coverage),
             no_lcia: Some(false),
             requested_by: Some(actor),
         })
@@ -1108,7 +808,7 @@ mod tests {
     #[test]
     fn rejects_actor_state_and_manifest_drift() {
         let actor = Uuid::new_v4();
-        let (manifest, hash, method_source, coverage) = valid_build_values(actor);
+        let (manifest, hash, method_source) = valid_build_values(actor);
         let other = Uuid::new_v4();
         let error = validate_public_owner_draft_build_request(PublicOwnerDraftBuildRequest {
             all_states: Some(false),
@@ -1121,7 +821,6 @@ mod tests {
             scope_manifest: Some(&manifest),
             scope_manifest_sha256: Some(&hash),
             lcia_method_factor_source: Some(&method_source),
-            lcia_factor_coverage_contract: Some(&coverage),
             no_lcia: Some(false),
             requested_by: Some(other),
         })
@@ -1130,52 +829,24 @@ mod tests {
     }
 
     #[test]
-    fn replay_evidence_is_version_bound_and_legacy_evidence_stays_valid() {
-        let mut evidence = complete_evidence("a".repeat(64));
-        validate_calculation_evidence(&evidence).unwrap();
-        evidence.lcia_factor_coverage.schema_version = REPLAY_COVERAGE_SCHEMA_VERSION.to_owned();
-        validate_calculation_evidence(&evidence).unwrap();
-        evidence.lcia_factor_coverage.counts.matched -= 1;
-        evidence.lcia_factor_coverage.counts.unmatched = 1;
-        evidence.lcia_factor_coverage.by_method[0].counts.matched -= 1;
-        evidence.lcia_factor_coverage.by_method[0].counts.unmatched = 1;
-        evidence.lcia_factor_coverage.coverage_status = "incomplete_coverage".to_owned();
-        evidence.lcia_factor_coverage.uncharacterized_evidence =
-            Some(LciaUncharacterizedEvidenceArtifact {
-                artifact_url: "s3://private/release-evidence.json.zst".to_owned(),
-                artifact_format: REPLAY_ARTIFACT_FORMAT.to_owned(),
-                artifact_sha256: "b".repeat(64),
-                record_count: 1,
-            });
-        validate_calculation_evidence(&evidence).unwrap();
-        evidence.lcia_factor_coverage.schema_version =
-            FACTOR_COVERAGE_EVIDENCE_SCHEMA_VERSION.to_owned();
-        assert!(validate_calculation_evidence(&evidence).is_err());
-        evidence
-            .lcia_factor_coverage
-            .uncharacterized_evidence
-            .as_mut()
-            .unwrap()
-            .artifact_format = UNCHARACTERIZED_ARTIFACT_FORMAT.to_owned();
-        validate_calculation_evidence(&evidence).unwrap();
+    fn legacy_evidence_is_ignored_on_read_and_omitted_on_write() {
+        let expected = complete_evidence("a".repeat(64));
+        let mut legacy = serde_json::to_value(&expected).unwrap();
+        legacy["lcia_factor_coverage"] = serde_json::json!({"counts": {"invalid": 1}});
+        let restored: LcaCalculationEvidence = serde_json::from_value(legacy).unwrap();
+        validate_calculation_evidence(&restored).unwrap();
+        validate_calculation_evidence_binding(Some(&restored), Some(&expected)).unwrap();
+        assert_eq!(
+            serde_json::to_value(restored).unwrap(),
+            serde_json::json!({
+                "schema_version": CALCULATION_EVIDENCE_SCHEMA_VERSION,
+                "scope_manifest_sha256": expected.scope_manifest_sha256,
+                "lcia_method_factor_source": expected.lcia_method_factor_source,
+            }),
+        );
     }
 
     fn complete_evidence(scope_hash: String) -> LcaCalculationEvidence {
-        let by_method = RELEASE_METHOD_IDENTITIES
-            .iter()
-            .map(
-                |(method_id, method_version, artifact_locator_id)| LciaMethodFactorCoverage {
-                    method_id: Uuid::parse_str(method_id).expect("method id"),
-                    method_version: (*method_version).to_owned(),
-                    artifact_locator_id: Uuid::parse_str(artifact_locator_id)
-                        .expect("artifact locator id"),
-                    counts: LciaFactorCoverageCounts {
-                        matched: 4,
-                        ..LciaFactorCoverageCounts::default()
-                    },
-                },
-            )
-            .collect::<Vec<_>>();
         LcaCalculationEvidence {
             schema_version: CALCULATION_EVIDENCE_SCHEMA_VERSION.to_owned(),
             scope_manifest_sha256: scope_hash,
@@ -1190,26 +861,6 @@ mod tests {
                 factor_manifest_sha256: RELEASE_FACTOR_MANIFEST_SHA256.to_owned(),
                 method_identity_manifest_sha256: RELEASE_METHOD_IDENTITY_MANIFEST_SHA256.to_owned(),
                 method_count: RELEASE_METHOD_COUNT,
-            },
-            lcia_factor_coverage: LciaFactorCoverageEvidence {
-                schema_version: FACTOR_COVERAGE_EVIDENCE_SCHEMA_VERSION.to_owned(),
-                source_snapshot_sha256: RELEASE_SOURCE_SNAPSHOT_SHA256.to_owned(),
-                method_manifest_sha256: RELEASE_METHOD_MANIFEST_SHA256.to_owned(),
-                factor_manifest_sha256: RELEASE_FACTOR_MANIFEST_SHA256.to_owned(),
-                method_identity_manifest_sha256: RELEASE_METHOD_IDENTITY_MANIFEST_SHA256.to_owned(),
-                count_unit: COVERAGE_COUNT_UNIT.to_owned(),
-                key_dimensions: ["method_id", "method_version", "flow_uuid", "direction"]
-                    .into_iter()
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                coverage_status: "complete".to_owned(),
-                missing_factor_semantics: MISSING_FACTOR_SEMANTICS.to_owned(),
-                counts: LciaFactorCoverageCounts {
-                    matched: 4 * RELEASE_METHOD_COUNT,
-                    ..LciaFactorCoverageCounts::default()
-                },
-                by_method,
-                uncharacterized_evidence: None,
             },
         }
     }
@@ -1227,156 +878,17 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_coverage_requires_exact_artifact_count() {
-        let mut evidence = complete_evidence("d".repeat(64));
-        evidence.lcia_factor_coverage.coverage_status = "incomplete_coverage".to_owned();
-        evidence.lcia_factor_coverage.counts.matched -= 2;
-        evidence.lcia_factor_coverage.counts.unmatched = 2;
-        evidence.lcia_factor_coverage.by_method[0].counts.matched -= 2;
-        evidence.lcia_factor_coverage.by_method[0].counts.unmatched = 2;
-        evidence.lcia_factor_coverage.uncharacterized_evidence =
-            Some(LciaUncharacterizedEvidenceArtifact {
-                artifact_url: "https://example.invalid/gaps.jsonl".to_owned(),
-                artifact_format: UNCHARACTERIZED_ARTIFACT_FORMAT.to_owned(),
-                artifact_sha256: "f".repeat(64),
-                record_count: 1,
-            });
-        assert!(validate_calculation_evidence(&evidence).is_err());
-        evidence
-            .lcia_factor_coverage
-            .uncharacterized_evidence
-            .as_mut()
-            .expect("artifact")
-            .record_count = 2;
-        validate_calculation_evidence(&evidence).expect("consistent incomplete evidence");
-    }
-
-    #[test]
-    fn rejects_false_complete_zero_pair_coverage() {
-        let mut evidence = complete_evidence("d".repeat(64));
-        evidence.lcia_factor_coverage.counts.matched = 0;
-        for method in &mut evidence.lcia_factor_coverage.by_method {
-            method.counts.matched = 0;
-        }
-        assert!(validate_calculation_evidence(&evidence).is_err());
-    }
-
-    #[test]
-    fn rejects_truncated_per_method_pair_matrix() {
-        let mut evidence = complete_evidence("d".repeat(64));
-        evidence.lcia_factor_coverage.counts.matched -= 1;
-        evidence
-            .lcia_factor_coverage
-            .by_method
-            .last_mut()
-            .expect("last method")
-            .counts
-            .matched -= 1;
-        assert!(validate_calculation_evidence(&evidence).is_err());
-    }
-
-    #[test]
-    fn rejects_coverage_counts_above_json_safe_integer() {
-        let mut evidence = complete_evidence("d".repeat(64));
-        let unsafe_count = JSON_SAFE_INTEGER_MAX + 1;
-        for method in &mut evidence.lcia_factor_coverage.by_method {
-            method.counts.matched = unsafe_count;
-        }
-        evidence.lcia_factor_coverage.counts.matched =
-            unsafe_count * evidence.lcia_method_factor_source.method_count;
-        assert!(validate_calculation_evidence(&evidence).is_err());
-    }
-
-    #[test]
-    fn fatal_lcia_coverage_gaps_block_solve_binding_while_normal_unmatched_passes() {
-        let mut unmatched_only = complete_evidence("d".repeat(64));
-        unmatched_only.lcia_factor_coverage.coverage_status = "incomplete_coverage".to_owned();
-        unmatched_only.lcia_factor_coverage.counts.matched -= 2;
-        unmatched_only.lcia_factor_coverage.counts.unmatched = 2;
-        unmatched_only.lcia_factor_coverage.by_method[0]
-            .counts
-            .matched -= 2;
-        unmatched_only.lcia_factor_coverage.by_method[0]
-            .counts
-            .unmatched = 2;
-        unmatched_only.lcia_factor_coverage.uncharacterized_evidence =
-            Some(LciaUncharacterizedEvidenceArtifact {
-                artifact_url: "https://example.invalid/gaps.jsonl".to_owned(),
-                artifact_format: UNCHARACTERIZED_ARTIFACT_FORMAT.to_owned(),
-                artifact_sha256: "f".repeat(64),
-                record_count: 2,
-            });
-        ensure_no_fatal_lcia_coverage_counts(&unmatched_only.lcia_factor_coverage.counts)
-            .expect("normal unmatched counts must remain allowed");
-        ensure_no_fatal_lcia_coverage_gaps(&unmatched_only)
-            .expect("normal unmatched flows must remain allowed");
-        validate_calculation_evidence_binding(Some(&unmatched_only), Some(&unmatched_only))
-            .expect("normal unmatched flows must pass solve binding");
-
-        let mut unsupported_direction = unmatched_only.clone();
-        unsupported_direction.lcia_factor_coverage.counts.unmatched = 0;
-        unsupported_direction
-            .lcia_factor_coverage
-            .counts
-            .unsupported_direction = 2;
-        unsupported_direction.lcia_factor_coverage.by_method[0]
-            .counts
-            .unmatched = 0;
-        unsupported_direction.lcia_factor_coverage.by_method[0]
-            .counts
-            .unsupported_direction = 2;
-        validate_calculation_evidence(&unsupported_direction)
-            .expect("structural validation keeps historical replay possible");
-        let unsupported_counts_err = ensure_no_fatal_lcia_coverage_counts(
-            &unsupported_direction.lcia_factor_coverage.counts,
-        )
-        .expect_err("unsupported_direction counts must fail closed");
-        assert!(
-            unsupported_counts_err
-                .to_string()
-                .contains("lcia_factor_coverage_unsupported_direction"),
-            "{unsupported_counts_err}"
-        );
-        let unsupported_err = validate_calculation_evidence_binding(
-            Some(&unsupported_direction),
-            Some(&unsupported_direction),
-        )
-        .expect_err("unsupported_direction must block solve binding");
-        assert!(
-            unsupported_err
-                .to_string()
-                .contains("lcia_factor_coverage_unsupported_direction"),
-            "{unsupported_err}"
-        );
-
-        let mut invalid_amount = unmatched_only;
-        invalid_amount.lcia_factor_coverage.counts.unmatched = 0;
-        invalid_amount.lcia_factor_coverage.counts.invalid = 2;
-        invalid_amount.lcia_factor_coverage.by_method[0]
-            .counts
-            .unmatched = 0;
-        invalid_amount.lcia_factor_coverage.by_method[0]
-            .counts
-            .invalid = 2;
-        validate_calculation_evidence(&invalid_amount)
-            .expect("structural validation keeps historical replay possible");
-        let invalid_counts_err =
-            ensure_no_fatal_lcia_coverage_counts(&invalid_amount.lcia_factor_coverage.counts)
-                .expect_err("invalid counts must fail closed");
-        assert!(
-            invalid_counts_err
-                .to_string()
-                .contains("lcia_factor_coverage_invalid_amount"),
-            "{invalid_counts_err}"
-        );
-        let invalid_err =
-            validate_calculation_evidence_binding(Some(&invalid_amount), Some(&invalid_amount))
-                .expect_err("invalid amount coverage must block solve binding");
-        assert!(
-            invalid_err
-                .to_string()
-                .contains("lcia_factor_coverage_invalid_amount"),
-            "{invalid_err}"
-        );
+    fn rejects_invalid_schema_and_scope_or_bundle_drift() {
+        let evidence = complete_evidence("a".repeat(64));
+        let mut other = complete_evidence("b".repeat(64));
+        assert!(validate_calculation_evidence_binding(Some(&evidence), Some(&other)).is_err());
+        other.scope_manifest_sha256 = "invalid".into();
+        assert!(validate_calculation_evidence(&other).is_err());
+        let mut drift = evidence.clone();
+        drift.schema_version = "unknown".into();
+        assert!(validate_calculation_evidence(&drift).is_err());
+        let mut drift = evidence;
+        drift.lcia_method_factor_source.bundle_version = "unknown".into();
+        assert!(validate_calculation_evidence(&drift).is_err());
     }
 }

@@ -1,4 +1,4 @@
-//! Synthetic PostgreSQL qualification. Never consume a deployment URL.
+//! Synthetic `PostgreSQL` qualification. Never consume a deployment URL.
 use super::{GcCandidate, Outcome, Uuid, collect_one, fetch_gc_candidates, sqlx};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 

@@ -34,7 +34,7 @@ use crate::{
         CalculationBundleWriter, upload_built_calculation_bundle,
     },
     calculation_evidence::{
-        LcaCalculationEvidence, ensure_no_fatal_lcia_coverage_gaps, validate_calculation_evidence,
+        LcaCalculationEvidence, validate_calculation_evidence,
         validate_calculation_evidence_binding,
     },
     compiled_graph::CompiledReleaseEvidence,
@@ -1347,7 +1347,6 @@ async fn handle_job_payload_with_worker_lease(
             scope_manifest,
             scope_manifest_sha256,
             lcia_method_factor_source,
-            lcia_factor_coverage_contract,
             request_roots,
             provider_rule,
             reference_normalization_mode,
@@ -1381,11 +1380,6 @@ async fn handle_job_payload_with_worker_lease(
                         lcia_method_factor_source: lcia_method_factor_source.clone().ok_or_else(
                             || anyhow::anyhow!("versioned build missing method source contract"),
                         )?,
-                        lcia_factor_coverage_contract: lcia_factor_coverage_contract
-                            .clone()
-                            .ok_or_else(|| {
-                                anyhow::anyhow!("versioned build missing factor coverage contract")
-                            })?,
                     })
                 })
                 .transpose()?;
@@ -1427,7 +1421,6 @@ async fn handle_job_payload_with_worker_lease(
                     anyhow::anyhow!("versioned snapshot build produced no calculation evidence")
                 })?;
                 validate_calculation_evidence(&evidence)?;
-                ensure_no_fatal_lcia_coverage_gaps(&evidence)?;
                 if evidence.scope_manifest_sha256 != versioned.scope_manifest_sha256 {
                     return Err(anyhow::anyhow!(
                         "versioned snapshot build produced scope evidence drift"
@@ -2013,7 +2006,6 @@ struct VersionedSnapshotBuilderArgs {
     scope_manifest: Value,
     scope_manifest_sha256: String,
     lcia_method_factor_source: Value,
-    lcia_factor_coverage_contract: Value,
 }
 
 #[derive(Debug, Clone)]
@@ -4074,8 +4066,6 @@ async fn run_snapshot_builder_job(
         builder_args.push(scope.scope_manifest_sha256.clone());
         builder_args.push("--lcia-method-factor-source-json".to_owned());
         builder_args.push(serde_json::to_string(&scope.lcia_method_factor_source)?);
-        builder_args.push("--lcia-factor-coverage-contract-json".to_owned());
-        builder_args.push(serde_json::to_string(&scope.lcia_factor_coverage_contract)?);
     }
     let mut scope_closure_snapshot_files =
         append_scope_closure_snapshot_args(&mut builder_args, scope_closure)?;

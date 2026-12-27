@@ -23,9 +23,9 @@ checkPaths:
   - crates/solver-worker/src/bin/snapshot_builder.rs
   - crates/solver-worker/src/compiled_graph.rs
   - crates/solver-worker/src/snapshot_artifacts.rs
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
-lastReviewedNote: "Worker #304. 区分遍历阶段拒绝供应者和最终过程集合中没有候选这两种情形。"
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. 基本流特征化不改变供应者资格和技术系统有符号平衡。"
 related:
   - docs/provider-linking.en.md
   - docs/rfc-explicit-provider-and-multi-output.md

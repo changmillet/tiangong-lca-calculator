@@ -29,9 +29,22 @@ class StudyP0CementTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "qualification"):
             checker.check_cement(self.fixture)
 
-    def test_incomplete_method_cannot_hide_uncharacterized_flows(self):
-        self.fixture["methods"][0]["uncharacterizedExchangeIds"] = []
-        with self.assertRaisesRegex(ValueError, "unknown coverage"):
+    def test_selected_factors_must_match_exact_flow_version_and_direction(self):
+        for key, value in (("version", "99.00.000"), ("direction", "Input")):
+            with self.subTest(key=key):
+                fixture = copy.deepcopy(self.fixture)
+                factor = fixture["methods"][0]["selectedFactors"][0]
+                if key == "version":
+                    factor["flow"]["version"] = value
+                else:
+                    factor["direction"] = value
+                with self.assertRaisesRegex(ValueError, "exact factor flow version and direction"):
+                    checker.check_cement(fixture)
+
+    def test_duplicate_selected_factor_is_rejected(self):
+        factors = self.fixture["methods"][0]["selectedFactors"]
+        factors.append(factors[0])
+        with self.assertRaisesRegex(ValueError, "unique direct emission factors"):
             checker.check_cement(self.fixture)
 
     def test_regional_alternatives_cannot_be_added(self):

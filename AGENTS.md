@@ -45,8 +45,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-27
-lastReviewedCommit: a04a45dda851f5c5b7caaf3518ac0bdef7788205
-lastReviewedNote: "Reviewed fail-closed opt-in darwin-arm64 CI_LOCAL_PLATFORMS routing in model-runtime.yml; ordinary worker and publication contracts retain their existing rules."
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Owner-draft visibility and pinned method-source checks remain mandatory. Each method uses only applicable flows."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md

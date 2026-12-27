@@ -16,7 +16,6 @@
     "allocation": "tidas-reference-allocation-v5",
     "linking": "signed-flow-balance-v1",
     "lciaSelection": "lcia.nonregional-source-defaults.v1",
-    "missingFactor": "incomplete_coverage_not_zero",
     "identity": "exact source/Flow revision and reference-unit evidence; no guessed conversion",
     "instances": "instance identity is distinct from source Process identity",
     "biosphere": "gross source amount; Input/Output alone does not flip sign"

@@ -16,9 +16,9 @@ checkPaths:
   - crates/solver-worker/src/historical_correction/**
   - crates/solver-worker/src/bin/historical_result_producer.rs
   - crates/solver-worker/src/calculation_bundle.rs
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
-lastReviewedNote: "Worker #436 introduces explicit offline historical materialization and bound original method evidence. Existing ordinary runtime and publication authorities remain unchanged."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Reconstructed evidence preserves the archived scope and method source without auxiliary gap files."
 related:
   - ../../../AGENTS.md
   - ../../../docs/lca-api-contract.md
@@ -26,7 +26,7 @@ related:
   - ../repo-architecture.md
 ---
 
-The `historical_result_producer` binary generates a bounded local batch from an authenticated coordinator's admitted plan. It preserves the original technosphere operator, exact process and method positions, original demand and original method versions. It reconstructs direction-specific biosphere rows and selects a unique nonregional default from the original method documents. Missing factor matches remain uncharacterized. Ambiguous source defaults, source substitutions and inconsistent identities fail before publication.
+The `historical_result_producer` binary generates a bounded local batch from an authenticated coordinator's admitted plan. It preserves the original technosphere operator, exact process and method positions, original demand and original method versions. It reconstructs direction-specific biosphere rows and selects a unique nonregional default from the original method documents. Only matching factors contribute to each method. Ambiguous source defaults, source substitutions and inconsistent identities fail before publication.
 
 The binary performs no database, queue, network or upload operation and loads no service credentials. The coordinator owns source rights, Worldsteel and inseparable-source exclusion, actual original-record admission, production identity allocation and the operational audit record. The plan's integrity hashes do not constitute approval. Unknown authority fields such as a human approval string are rejected.
 
@@ -40,7 +40,7 @@ The original request export must include a `scope_receipt` with `scope` equal to
 
 The historical source closure is decoded from the admitted compressed object. The existing original-document validation covers every frozen document. Selected method factors match exact Flow UUID, Flow version and exchange direction. The primitive projection neither chooses providers nor reinterprets substances, regions or scientific suitability.
 
-Versioned snapshots require separately bound reconstructed calculation evidence. Its original source and visibility binding remain identical, fatal direction/invalid counts remain rejected, and its gap file must match the actual emitted bytes, URL and row count. Legacy snapshots retain absent versioned evidence. An archived static source remains its actual original version. Database-method records acquire no fabricated static version.
+Versioned snapshots require separately bound reconstructed calculation evidence. The schema version, `scope_manifest_sha256` and `lcia_method_factor_source` must exactly match the admitted original index. The reader ignores obsolete pair counts in archived evidence. After verifying the exact plan bytes, it discards the optional legacy `coverage_gaps` reference on each snapshot. Other unknown plan fields are rejected. The producer neither reads nor emits a gap file. Legacy snapshots retain absent versioned evidence. An archived static source remains its actual original version. Database-method records acquire no fabricated static version.
 
 All-unit records additionally supply the exact original query and canonical bundle manifest. The historical bundle finalizer accepts a method set only after both original byte digests, snapshot identity, manifest reference and method count have been verified. Ordinary `CalculationBundleWriter::finish` retains the currently pinned method material. The explicit historical finalizer carries the actual original method set.
 

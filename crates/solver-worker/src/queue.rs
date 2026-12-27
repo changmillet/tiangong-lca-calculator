@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     calculation_evidence::{
-        PublicOwnerDraftBuildRequest, canonical_json_sha256, ensure_no_fatal_lcia_coverage_gaps,
-        expected_legacy_scope_manifest, expected_scope_manifest, validate_calculation_evidence,
+        PublicOwnerDraftBuildRequest, canonical_json_sha256, expected_legacy_scope_manifest,
+        expected_scope_manifest, validate_calculation_evidence,
         validate_public_owner_draft_build_request,
     },
     db::{
@@ -1372,7 +1372,6 @@ fn parse_build_snapshot_worker_projection(
             anyhow::anyhow!("versioned worker_jobs build result lacks calculation evidence")
         })?;
         validate_calculation_evidence(evidence)?;
-        ensure_no_fatal_lcia_coverage_gaps(evidence)?;
     }
     Ok((snapshot_id, calculation_evidence))
 }
@@ -1621,11 +1620,6 @@ fn normalize_worker_payload_object(value: Value) -> anyhow::Result<Map<String, V
     );
     copy_alias(
         &mut payload,
-        "lciaFactorCoverageContract",
-        "lcia_factor_coverage_contract",
-    );
-    copy_alias(
-        &mut payload,
         "calculationEvidenceBinding",
         "calculation_evidence_binding",
     );
@@ -1824,7 +1818,6 @@ fn validate_versioned_payload_contract(
                 scope_manifest,
                 scope_manifest_sha256,
                 lcia_method_factor_source,
-                lcia_factor_coverage_contract,
                 no_lcia,
                 ..
             },
@@ -1840,7 +1833,6 @@ fn validate_versioned_payload_contract(
                 scope_manifest: scope_manifest.as_ref(),
                 scope_manifest_sha256: scope_manifest_sha256.as_deref(),
                 lcia_method_factor_source: lcia_method_factor_source.as_ref(),
-                lcia_factor_coverage_contract: lcia_factor_coverage_contract.as_ref(),
                 no_lcia: *no_lcia,
                 requested_by,
             })?;
@@ -1866,7 +1858,6 @@ fn validate_versioned_payload_contract(
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("v2 solve requires calculation_evidence_binding"))?;
             validate_calculation_evidence(binding)?;
-            ensure_no_fatal_lcia_coverage_gaps(binding)?;
             let actor = requested_by
                 .ok_or_else(|| anyhow::anyhow!("v2 solve requires authenticated requested_by"))?;
             let expected_scope_hash = canonical_json_sha256(&expected_scope_manifest(actor))?;
@@ -1892,7 +1883,6 @@ fn validate_versioned_payload_contract(
                 scope_manifest,
                 scope_manifest_sha256,
                 lcia_method_factor_source,
-                lcia_factor_coverage_contract,
                 ..
             },
         ) if include_user_state_codes.is_some()
@@ -1901,8 +1891,7 @@ fn validate_versioned_payload_contract(
             || data_scope.is_some()
             || scope_manifest.is_some()
             || scope_manifest_sha256.is_some()
-            || lcia_method_factor_source.is_some()
-            || lcia_factor_coverage_contract.is_some() =>
+            || lcia_method_factor_source.is_some() =>
         {
             return Err(anyhow::anyhow!(
                 "versioned scope fields cannot be carried by a v1 build payload"
@@ -2215,17 +2204,15 @@ mod tests {
 
     use crate::{
         calculation_evidence::{
-            CALCULATION_EVIDENCE_SCHEMA_VERSION, FACTOR_COVERAGE_EVIDENCE_SCHEMA_VERSION,
-            LcaCalculationEvidence, LcaMethodFactorSourceSnapshot, LciaFactorCoverageCounts,
-            LciaFactorCoverageEvidence, LciaMethodFactorCoverage,
-            METHOD_SOURCE_SNAPSHOT_SCHEMA_VERSION, MISSING_FACTOR_SEMANTICS,
+            CALCULATION_EVIDENCE_SCHEMA_VERSION, LcaCalculationEvidence,
+            LcaMethodFactorSourceSnapshot, METHOD_SOURCE_SNAPSHOT_SCHEMA_VERSION,
             RELEASE_BUNDLE_MANIFEST_SHA256, RELEASE_BUNDLE_VERSION, RELEASE_FACTOR_MANIFEST_SHA256,
             RELEASE_METHOD_COUNT, RELEASE_METHOD_IDENTITIES,
             RELEASE_METHOD_IDENTITY_MANIFEST_SHA256, RELEASE_METHOD_MANIFEST_SHA256,
             RELEASE_SOURCE_SNAPSHOT_SHA256, STATIC_CACHE_BUNDLE_MANIFEST_PATH,
             STATIC_CACHE_BUNDLE_SCHEMA_VERSION, canonical_json_sha256,
-            expected_factor_coverage_contract, expected_legacy_scope_manifest,
-            expected_scope_manifest, method_factor_source_contract_fixture,
+            expected_legacy_scope_manifest, expected_scope_manifest,
+            method_factor_source_contract_fixture,
         },
         queue::{
             AuthoritativePackageClosureBinding, CANONICAL_LCA_WORKER_JOB_DOMAIN_REF_UPDATES,
@@ -2442,21 +2429,6 @@ mod tests {
     }
 
     fn complete_calculation_evidence(scope_hash: String) -> LcaCalculationEvidence {
-        let by_method = RELEASE_METHOD_IDENTITIES
-            .iter()
-            .map(
-                |(method_id, method_version, artifact_locator_id)| LciaMethodFactorCoverage {
-                    method_id: Uuid::parse_str(method_id).expect("method id"),
-                    method_version: (*method_version).to_owned(),
-                    artifact_locator_id: Uuid::parse_str(artifact_locator_id)
-                        .expect("artifact locator id"),
-                    counts: LciaFactorCoverageCounts {
-                        matched: 1,
-                        ..LciaFactorCoverageCounts::default()
-                    },
-                },
-            )
-            .collect::<Vec<_>>();
         LcaCalculationEvidence {
             schema_version: CALCULATION_EVIDENCE_SCHEMA_VERSION.to_owned(),
             scope_manifest_sha256: scope_hash,
@@ -2471,26 +2443,6 @@ mod tests {
                 factor_manifest_sha256: RELEASE_FACTOR_MANIFEST_SHA256.to_owned(),
                 method_identity_manifest_sha256: RELEASE_METHOD_IDENTITY_MANIFEST_SHA256.to_owned(),
                 method_count: RELEASE_METHOD_COUNT,
-            },
-            lcia_factor_coverage: LciaFactorCoverageEvidence {
-                schema_version: FACTOR_COVERAGE_EVIDENCE_SCHEMA_VERSION.to_owned(),
-                source_snapshot_sha256: RELEASE_SOURCE_SNAPSHOT_SHA256.to_owned(),
-                method_manifest_sha256: RELEASE_METHOD_MANIFEST_SHA256.to_owned(),
-                factor_manifest_sha256: RELEASE_FACTOR_MANIFEST_SHA256.to_owned(),
-                method_identity_manifest_sha256: RELEASE_METHOD_IDENTITY_MANIFEST_SHA256.to_owned(),
-                count_unit: "exchange_method_pair".to_owned(),
-                key_dimensions: ["method_id", "method_version", "flow_uuid", "direction"]
-                    .into_iter()
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                coverage_status: "complete".to_owned(),
-                missing_factor_semantics: MISSING_FACTOR_SEMANTICS.to_owned(),
-                counts: LciaFactorCoverageCounts {
-                    matched: RELEASE_METHOD_COUNT,
-                    ..LciaFactorCoverageCounts::default()
-                },
-                by_method,
-                uncharacterized_evidence: None,
             },
         }
     }
@@ -2755,13 +2707,18 @@ mod tests {
                 "scope_manifest": manifest,
                 "scope_manifest_sha256": manifest_hash,
                 "lcia_method_factor_source": method_factor_source_contract_fixture(),
-                "lcia_factor_coverage_contract": expected_factor_coverage_contract(),
                 "no_lcia": false,
             }),
         );
         job.requested_by = Some(actor);
 
         let payload = solver_worker_job_payload(&job).expect("v2 payload");
+        job.payload["lcia_factor_coverage_contract"] = json!({"legacy": true});
+        let legacy = solver_worker_job_payload(&job).expect("older Edge payload");
+        assert_eq!(
+            serde_json::to_value(&payload).unwrap(),
+            serde_json::to_value(legacy).unwrap()
+        );
         assert!(matches!(
             payload,
             JobPayload::BuildSnapshot {
@@ -2791,7 +2748,6 @@ mod tests {
                 "scope_manifest": manifest,
                 "scope_manifest_sha256": manifest_hash,
                 "lcia_method_factor_source": summary_only_method_factor_source(),
-                "lcia_factor_coverage_contract": expected_factor_coverage_contract(),
                 "no_lcia": false,
             }),
         );
@@ -2825,7 +2781,6 @@ mod tests {
                 "scope_manifest": manifest,
                 "scope_manifest_sha256": manifest_hash,
                 "lcia_method_factor_source": method_factor_source_contract_fixture(),
-                "lcia_factor_coverage_contract": expected_factor_coverage_contract(),
                 "no_lcia": false,
             }),
         );
@@ -2892,13 +2847,15 @@ mod tests {
             canonical_json_sha256(&expected_scope_manifest(actor)).expect("scope hash"),
         );
         let resolved_snapshot_id = Uuid::new_v4();
-        let diagnostics = json!({
+        let mut diagnostics = json!({
             "build_snapshot_result": {
                 "requested_snapshot_id": Uuid::new_v4(),
                 "resolved_snapshot_id": resolved_snapshot_id,
                 "calculation_evidence": evidence,
             }
         });
+        diagnostics["build_snapshot_result"]["calculation_evidence"]["lcia_factor_coverage"] =
+            json!({"legacy": true});
         let (parsed_snapshot_id, parsed_evidence) =
             parse_build_snapshot_worker_projection(&diagnostics, true)
                 .expect("worker-only build projection");
@@ -2919,7 +2876,6 @@ mod tests {
             scope_manifest: None,
             scope_manifest_sha256: None,
             lcia_method_factor_source: None,
-            lcia_factor_coverage_contract: None,
             request_roots: None,
             provider_rule: None,
             reference_normalization_mode: None,
@@ -2938,92 +2894,25 @@ mod tests {
     }
 
     #[test]
-    fn v2_solve_and_build_projection_reject_fatal_lcia_coverage_while_allowing_unmatched() {
-        let actor = Uuid::new_v4();
-        let scope_hash =
-            canonical_json_sha256(&expected_scope_manifest(actor)).expect("scope hash");
-
-        let make_evidence = |unmatched: u64, unsupported: u64, invalid: u64| {
-            let mut ev = complete_calculation_evidence(scope_hash.clone());
-            let total_gap = unmatched + unsupported + invalid;
-            ev.lcia_factor_coverage.coverage_status = "incomplete_coverage".to_owned();
-            ev.lcia_factor_coverage.counts.matched -= total_gap;
-            ev.lcia_factor_coverage.counts.unmatched = unmatched;
-            ev.lcia_factor_coverage.counts.unsupported_direction = unsupported;
-            ev.lcia_factor_coverage.counts.invalid = invalid;
-            ev.lcia_factor_coverage.by_method[0].counts.matched -= total_gap;
-            ev.lcia_factor_coverage.by_method[0].counts.unmatched = unmatched;
-            ev.lcia_factor_coverage.by_method[0]
-                .counts
-                .unsupported_direction = unsupported;
-            ev.lcia_factor_coverage.by_method[0].counts.invalid = invalid;
-            ev.lcia_factor_coverage.uncharacterized_evidence = Some(
-                crate::calculation_evidence::LciaUncharacterizedEvidenceArtifact {
-                    artifact_url: "https://example.invalid/gaps.jsonl".to_owned(),
-                    artifact_format: crate::calculation_evidence::UNCHARACTERIZED_ARTIFACT_FORMAT
-                        .to_owned(),
-                    artifact_sha256: "f".repeat(64),
-                    record_count: total_gap,
-                },
-            );
-            ev
-        };
-        let make_solve = |ev: &crate::calculation_evidence::LcaCalculationEvidence| {
+    fn v1_build_rejects_each_versioned_scope_and_source_field() {
+        for field in [
+            "scope_manifest",
+            "scope_manifest_sha256",
+            "lcia_method_factor_source",
+            "data_scope",
+        ] {
             let mut job = worker_job(
-                "lca.solve_one",
-                "lca.solve_one.request.v2",
-                json!({
-                    "job_id": Uuid::new_v4(),
-                    "snapshot_id": Uuid::new_v4(),
-                    "rhs": [1.0],
-                    "calculation_evidence_binding": ev,
-                }),
+                "lca.build_snapshot",
+                "lca.build_snapshot.request.v1",
+                json!({"job_id": Uuid::new_v4(), "snapshot_id": Uuid::new_v4()}),
             );
-            job.requested_by = Some(actor);
-            job
-        };
-        let make_diag = |ev: &crate::calculation_evidence::LcaCalculationEvidence| {
-            json!({
-                "build_snapshot_result": {
-                    "requested_snapshot_id": Uuid::new_v4(),
-                    "resolved_snapshot_id": Uuid::new_v4(),
-                    "calculation_evidence": ev,
-                }
-            })
-        };
-
-        let unmatched_only = make_evidence(1, 0, 0);
-        assert!(solver_worker_job_payload(&make_solve(&unmatched_only)).is_ok());
-        assert!(parse_build_snapshot_worker_projection(&make_diag(&unmatched_only), true).is_ok());
-
-        let unsupported_direction = make_evidence(0, 1, 0);
-        let dir_err = solver_worker_job_payload(&make_solve(&unsupported_direction))
-            .expect_err("v2 solve must reject unsupported_direction > 0");
-        assert!(
-            dir_err
-                .to_string()
-                .contains("lcia_factor_coverage_unsupported_direction"),
-            "{dir_err}"
-        );
-        let proj_dir_err =
-            parse_build_snapshot_worker_projection(&make_diag(&unsupported_direction), true)
-                .expect_err("build projection must reject unsupported_direction > 0");
-        assert!(
-            proj_dir_err
-                .to_string()
-                .contains("lcia_factor_coverage_unsupported_direction"),
-            "{proj_dir_err}"
-        );
-
-        let invalid_amount = make_evidence(0, 0, 1);
-        let amt_err = solver_worker_job_payload(&make_solve(&invalid_amount))
-            .expect_err("v2 solve must reject invalid > 0");
-        assert!(
-            amt_err
-                .to_string()
-                .contains("lcia_factor_coverage_invalid_amount"),
-            "{amt_err}"
-        );
+            job.payload[field] = json!("unexpected");
+            let error = solver_worker_job_payload(&job).unwrap_err();
+            assert!(
+                error.to_string().contains("versioned scope fields"),
+                "{field}: {error}"
+            );
+        }
     }
 
     #[test]
@@ -3072,6 +2961,9 @@ mod tests {
                 "buildId": build_id,
                 "requestedBy": requested_by,
                 "coverageMode": "global_eligible",
+                "inputStatusFilter": {"state": 100},
+                "eligibilityDefinition": {"published": true},
+                "postprocessManifest": {"steps": []},
                 "eligibleInputCount": 1,
                 "includedInputCount": 1,
                 "inputManifestHash": "hash-1",
@@ -3091,6 +2983,20 @@ mod tests {
         );
 
         let payload = solver_worker_job_payload(&job).expect("payload");
+
+        let encoded = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            encoded["input_status_filter"],
+            job.payload["inputStatusFilter"]
+        );
+        assert_eq!(
+            encoded["eligibility_definition"],
+            job.payload["eligibilityDefinition"]
+        );
+        assert_eq!(
+            encoded["postprocess_manifest"],
+            job.payload["postprocessManifest"]
+        );
 
         match payload {
             JobPayload::LciaResultPackageBuild {
@@ -3466,7 +3372,6 @@ mod tests {
             scope_manifest: None,
             scope_manifest_sha256: None,
             lcia_method_factor_source: None,
-            lcia_factor_coverage_contract: None,
             request_roots: None,
             provider_rule: None,
             reference_normalization_mode: None,

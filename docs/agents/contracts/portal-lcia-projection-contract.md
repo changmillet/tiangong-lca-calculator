@@ -25,9 +25,9 @@ checkPaths:
   - crates/solver-worker/src/worker_jobs.rs
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: a0f5dc812cdf933ed33979e1a6002277fbe05509
-lastReviewedNote: "Worker #436 reviewed explicit historical production, original method-source binding and isolated execution identity. Ordinary worker and publication contracts retain their existing rules."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. The frozen Process and Method axes, value hashes and lease-fenced staging protocol are unchanged."
 related:
   - ../../../AGENTS.md
   - ../../../.docpact/config.yaml

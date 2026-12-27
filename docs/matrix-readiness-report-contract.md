@@ -33,9 +33,9 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/agents/repo-validation.md
   - docs/agents/repo-architecture.md
-lastReviewedAt: 2026-12-15
-lastReviewedCommit: 4a1904dab14b41cee732a91c63a682b206080907
-lastReviewedNote: "Worker #304. Documented the distinct local selection evidence and explicit truncation semantics."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Readiness retains matrix-level LCIA and finite-value checks without per-flow method findings."
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -70,14 +70,15 @@ Provider-link 的运行时决策顺序由 `docs/provider-linking.md` 维护。�
 - `coverage`: `snapshot_coverage.v3` report，同时提供中性 `residual_edges_total` / `a_balance_edges_written` 和 legacy input/provider 兼容计数。
 - `payload`: `ModelSparseData` sparse payload。
 - `compiled_graph`（可选）：fresh build 时包含以 `(Flow UUID, resolved version)` 标识的技术/报告流以及以 `(Flow UUID, resolved version, exchangeDirection)` 标识的基本流（additive `CompiledFlow.direction`）、`reference_ports`、`balance_resolutions`、`unresolved_balances`，以及兼容的 provider decision projection（含受控避免负荷候选标记 `accepted_avoided_burden_reference` / `rejected_opposite_sign_avoided_burden_reference`）。没有该字段时仍可验证 coverage/compute，但逐边解释证据会为空。
-- `lcia_factor_coverage`（可选 additive `LciaFactorCoverageCounts`）：fresh build 启用 LCIA 且存在基本流观测时传入，用于区分致命覆盖缺陷（`unsupported_direction > 0`、`invalid > 0`）与正常无特征化因子基本流（`unmatched > 0`）。
 - `policy`: provider write percentage、unmatched / unresolved provider 容忍度、singular risk、LCIA factor、factorization 和 negative LCIA anomaly 策略。
+
+多方法 LCIA 中，基本流在无关方法中没有特征化因子是正常现象，不构成因子缺口，也不产生 finding 或 blocker。`require_lcia_factors` 仍检查整个 `C` 矩阵是否为空。对 `public_plus_owner_draft`，worker 在构建和复用时独立核验 `scope_manifest` 的摘要与 `lcia_method_factor_source`。非有限数值仍受交换解析和求解稳定性检查约束。
 
 JSON 输入中的有限双精度数值必须保留写出时的浮点位。文件摘要用于确认原始输入，数值往返测试用于验证解码。两项校验分别执行。数值读取策略已进入计算身份，历史证据和旧报告仍按原身份解释。
 
 ## 请求根选择的本机证据
 
-请求根筛选成功后，`snapshot_builder` 可在 `--report-dir` 生成独立的 `request-root-closure-<run UUID>.json`。外层版本为 `request_root_closure_diagnostic_file.v1`，内层为 `request_root_closure_diagnostics.v1`。报告在后续编译和 LCIA 覆盖校验之前写入。报告存在只说明已完成选择，不能证明已生成矩阵、得到得分或符合发布条件。若选择本身失败、关闭报告、空间不足或写入出错，可能没有文件。
+请求根筛选成功后，`snapshot_builder` 可在 `--report-dir` 生成独立的 `request-root-closure-<run UUID>.json`。外层版本为 `request_root_closure_diagnostic_file.v1`，内层为 `request_root_closure_diagnostics.v1`。报告在后续编译和计算证据校验之前写入。报告存在只说明已完成选择，不能证明已生成矩阵、得到得分或符合发布条件。若选择本身失败、关闭报告、空间不足或写入出错，可能没有文件。
 
 - `pretrim_candidate_index` 指向裁剪前的候选位置，`selected_axis_index` 只指向选中的过程行，未保留时为空。两者均不能直接当成最终矩阵索引。源交换和合并后的净交换分别标识定位空间，后者不能代表完整的合并成员清单。
 - 分开记录非根过程解析失败、Flow 版本不可解析以及供应决定。未给版本时不推定版本。仅在当前授权候选内统计可见参考口、符号合格过程、来源门禁接受过程和路由实际选中过程。未执行的检查可为空。隐式路由不计只因显式请求而补入的根。供应记录覆盖拒绝、多候选及筛除情况，不能当作全量成功边清单。
@@ -173,8 +174,6 @@ v2 报告增加 `preflight`，其独立版本为 `matrix_preflight_report.v1`。
 | `singular_risk_high` | singular risk 为 `high`，且 `allow_high_singular_risk = false` | 修复矩阵结构或人工确认风险 | 是，设置 `allow_high_singular_risk` |
 | `singular_risk_medium` | generic readiness 中 singular risk 为 `medium`，且 `allow_medium_singular_risk = false` | 复核矩阵结构或人工确认风险 | 是，设置 `allow_medium_singular_risk`；证书级 Scope Closure 固定转为 warning |
 | `lcia_factors_missing` | `require_lcia_factors = true` 且 `coverage.matrix_scale.c_nnz = 0` | 补齐 LCIA factors 后重跑 | 是，设置 `require_lcia_factors = false` |
-| `lcia_factor_coverage_unsupported_direction` | `lcia_factor_coverage.unsupported_direction > 0`（存在缺失或非法方向的基本流交换） | 修复基本流 `exchangeDirection` 后重跑 | 否 |
-| `lcia_factor_coverage_invalid_amount` | `lcia_factor_coverage.invalid > 0`（存在非有限或非法数量的基本流交换） | 修复基本流数量后重跑 | 否 |
 | `factorization_not_ready` | `SolverService.prepare` 失败，包含结构校验或 UMFPACK factorization 失败 | 修复 compute stability 后重跑 | 否 |
 | `sample_unit_solve_failed` | sample unit demand solve 对某个 process index 失败 | 修复 compute stability 后重跑 | 否 |
 | `compute_non_finite_values` | sample solve 的 `x` / `g` / `h` 中存在 NaN 或 Infinity | 修复 compute stability 后重跑 | 否 |
@@ -198,7 +197,6 @@ v2 报告增加 `preflight`，其独立版本为 `matrix_preflight_report.v1`。
 | `singular_risk_medium` | `warning` | policy 显式允许 medium singular risk；证书级 Scope Closure 固定采用该策略并保留对角线风险计数 |
 | `singular_risk_observed` | `info` | singular risk level 不是 `low` / `medium` / `high` 中的已知值 |
 | `biosphere_entries_missing` | `warning` | `coverage.matrix_scale.b_nnz = 0`，结果可能缺少环境流信息 |
-| `lcia_factor_coverage_unmatched` | `info` | `lcia_factor_coverage.unmatched > 0` 且 `unsupported_direction == 0`、`invalid == 0`；正常无特征化因子基本流（如 `N2`）仅记入证据，不阻断 `publish_ready` |
 | `matrix_validation_warning` | `warning` | factorization matrix validation 返回 near-singular warning |
 | `negative_lcia_values` | `info` / `warning` | 出现 negative LCIA，但 `negative_lcia_policy` 配置为 `ignore` 或 `warning` |
 

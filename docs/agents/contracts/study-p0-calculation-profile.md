@@ -20,9 +20,9 @@ checkPaths:
   - scripts/check_study_p0_cement.py
   - scripts/test_study_p0_cement.py
   - Makefile
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 3cc1edbe6f7ffb9c21fa5560de6931a65c57d5b0
-lastReviewedNote: "Worker #416: updated real-cement-gate-to-gate.json method evidence digests to lcia_static_cache 1.2.5 (tiangong-lca/data@5bf698d92); numerical subtotals, runtimeEnabled=false, and qualification limits remain unchanged."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedNote: "Worker #447. Added a two-method numerical example and verified the cement subtotals using applicable factors."
 related:
   - ../../lca-api-contract.md
   - ../../provider-linking.md
@@ -112,8 +112,9 @@ LCIAMethod represents one impact indicator. The public API owns the array shape,
 uniqueness and frozen ordering; Worker verifies exact method versions and source
 evidence before numerical execution. A two-indicator request therefore binds two
 LCIAMethod references, not a guessed multi-category method or summed alternative
-factors. This reference shape changes no ordinary production LCIA selection or
-missing-factor policy.
+factors. In production `public_plus_owner_draft` builds, Worker independently verifies
+`scope_manifest`, its canonical `scope_manifest_sha256` and the reviewed
+`lcia_method_factor_source`. The offline fixtures grant no access to these builds.
 
 ## Frozen numerical semantics
 
@@ -137,10 +138,11 @@ missing-factor policy.
   and version-bound. Missing or conflicting unit evidence cannot be resolved by
   matching display labels or silently choosing the latest version. This is an
   intended Study qualification requirement, not a new production admission rule.
-- Ordinary LCIA retains `lcia.nonregional-source-defaults.v1`. Missing factors
-  mean `incomplete_coverage_not_zero`; a known factor with numeric zero is a
-  different fact. Existing production method-coverage and geographic policies
-  remain unchanged. Profile diagnostics do not introduce publication gates.
+- Ordinary LCIA uses `lcia.nonregional-source-defaults.v1`. Each method selects
+  factors by exact Flow revision and direction. An elementary flow having no
+  factor in an unrelated method is normal in multi-method LCA and creates no
+  missing-factor finding. Keep its amount in `g` and use only the applicable
+  factors in each row of `C`.
 - Offline numerical comparisons use `abs_delta <= 1e-9 + 1e-9*abs(expected)`
   and an absolute `(I-A)x-y` residual of `1e-12` for these small, well-conditioned
   fixtures. These tolerances do not qualify arbitrary ill-conditioned models.
@@ -158,7 +160,7 @@ a production deployment claim.
 | Instances | Resulting-process uses model instance IDs; auto-build graph is keyed by source Process IDs | Same-source model instances remain independent | Snapshot numerical axes are Process identities; model-instance-to-materialized-Process mapping remains a future compiler responsibility |
 | Reference | Resulting-process chooses the declared instance and preserves a boundary projection; legacy absent-reference fallback remains intentional | Reference amount/direction, model target and product views drive scenarios | Signed reference normalization is tested; it is not a complete reference-product selection algorithm |
 | Identity / units | Builder exact-version and cancellation guards have their own projection purpose | Connected ports validate Flow versions | Snapshot release metadata resolves exact support identities; P0 diagnostics explicitly forbid guessed unit equivalence |
-| LCIA gaps | Model construction is not LCIA qualification | Existing evidence path reports incomplete LCIA | Version/direction factor matching and known zero stay distinct; missing factors do not become zero scores |
+| LCIA selection | The builder provides inventory | Each requested indicator has its own result | The same inventory supports independent method rows in `C` |
 
 The differences are not all defects. A projection builder, product-system compiler
 and full-library snapshot have different input and output contracts. Migration
@@ -168,8 +170,8 @@ is insufficient.
 
 ## Common fixtures and independent expectations
 
-`benchmarks.json` has four manually derived sparse systems, four source-shaped
-allocation/reference cases and seven identity/coverage diagnostic cases. Exact
+`benchmarks.json` has five manually derived sparse systems, four source-shaped
+allocation/reference cases and three Flow and unit diagnostics. Exact
 numbers are rational strings. Each successful system includes equations and
 independently supplied `x/g/h`; the Python checker verifies exact equations and
 nonsingularity without importing Worker, CLI, Platform, NumPy or Brightway and
@@ -190,7 +192,7 @@ proof that an arbitrary supplied JSON file came from a particular binary.
 | Coproduct burdens, Input pivot, explicit/sparse zero | Shared source-shaped rows plus actual allocation and signed-reference primitives | `snapshot_builder` allocation parity, input/output targets, zero-provider-closure cases |
 | Repeated source | Two independent core axes and independent demands | Platform repeated-instance and exact-port-version cases; compiler mapping remains unqualified |
 | Unit/version mismatch | Offline declared diagnostic expectations, not a runtime request adapter | Existing `snapshot_builder` `release_metadata_*`, `source_closure_exact_reference_*` and Platform port validation tests |
-| Missing versus zero factor | Offline version/direction diagnostic cases and signed/known-zero numerical case | Existing `snapshot_builder` `factor_coverage_*` and `nonregional_*` tests |
+| Method-specific factors | The climate and acidification rows act on different emissions. Changing N2 affects inventory only. | `snapshot_builder` `c01_` and `nonregional_` tests, plus exact version and direction checks in the cement fixture |
 
 Allocation primitive normalized rows are not final projected inventories: the
 companion product rows remain visible for checking source attribution and must
@@ -247,15 +249,15 @@ Heilongjiang, reference year 2008. Four product inputs remain outside the select
 gate-to-gate direct-inventory boundary; no background provider is fabricated.
 Electricity resolves to **MJ** through the exact reference-unit chain; its
 357.48 amount is not silently treated as kWh. Four reported elementary outputs
-remain visible, including uncharacterized particles > PM10.
+remain visible, including particles > PM10. Each method uses the factors
+applicable to its own indicator.
 
-| Method / exact version | Selected source defaults | Independently derived direct characterized amount per 1000 kg | Uncharacterized outputs |
-| --- | --- | --- | --- |
-| Climate change `6209b35f@01.00.000` | Fossil CO2 = 1 | `1092.8 * 1 = 1092.8 kg CO2 equivalents` | Particles, SO2, NOx; coverage 1/4 |
-| Acidification `b5c611c6@01.04.000` | SO2 = 1.31; NOx = 0.74 | `0.4662*1.31 + 1.602*0.74 = 1.796202 mol H+ equivalents` | Particles, CO2; coverage 2/4 |
+| Method / exact version | Selected source defaults | Independently derived direct impact per 1000 kg |
+| --- | --- | --- |
+| Climate change `6209b35f@01.00.000` | Fossil CO2 = 1 | `1092.8 * 1 = 1092.8 kg CO2 equivalents` |
+| Acidification `b5c611c6@01.04.000` | SO2 = 1.31 and NOx = 0.74 | `0.4662*1.31 + 1.602*0.74 = 1.796202 mol H+ equivalents` |
 
-Both outputs are characterized contributions/subtotals with
-`incomplete_coverage_not_zero`, not complete LCIA category scores. For
+These results apply to the declared gate-to-gate inventory. For
 acidification each Flow has 37 source alternatives; one absent/blank-location
 source default is selected and bound to the existing Worker prepared-default
 record. Regional alternatives are never added together. Source method XML,
@@ -279,7 +281,7 @@ it does not repair them through inference or qualify the scientific scale,
 representativeness, full LCA, policy recommendations or business acceptance.
 
 The independent checker verifies inventory/support consistency, exact rational
-contribution equations and the explicit unknowns. Its optional source mode
+contribution equations and the selected factors for each method. Its optional source mode
 compares the minimal projection to a separately retained read-only acquisition
 packet and public method assets without printing or copying the packet. A
 successful source check establishes this bounded evidence chain, not a hosted
