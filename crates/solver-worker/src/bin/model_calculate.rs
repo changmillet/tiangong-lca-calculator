@@ -53,6 +53,8 @@ struct Args {
     #[arg(long)]
     build_index: bool,
     #[arg(long)]
+    preflight: bool,
+    #[arg(long)]
     describe: bool,
     #[arg(long, default_value_t = 4 * 1024 * 1024)]
     max_input_bytes: u64,
@@ -99,6 +101,7 @@ fn capabilities() -> Value {
     json!({
         "batch": true,
         "indexedCache": true,
+        "preflight": true,
         "verifyFull": true,
     })
 }
@@ -171,11 +174,13 @@ fn canonicalize_output_target(path: &Path) -> anyhow::Result<PathBuf> {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    let is_single_run = args.input.is_some() && !args.preflight;
     let mode_count = usize::from(args.describe)
         + usize::from(args.check)
         + usize::from(args.build_index)
         + usize::from(args.batch.is_some())
-        + usize::from(args.input.is_some());
+        + usize::from(args.preflight)
+        + usize::from(is_single_run);
     ensure!(mode_count <= 1, "local_mode_conflict");
     ensure!(!args.verify_full || args.check, "local_mode_conflict");
     ensure!(
@@ -212,6 +217,11 @@ fn main() -> anyhow::Result<()> {
     if args.build_index {
         ensure!(args.output_dir.is_none(), "local_mode_conflict");
         return run_build_index(args.static_cache);
+    }
+
+    if args.preflight {
+        ensure!(args.output_dir.is_none(), "local_mode_conflict");
+        return run_preflight(args.input, args.static_cache, args.max_input_bytes);
     }
 
     if let Some(batch_path) = args.batch {
@@ -289,6 +299,81 @@ fn run_build_index(cache_opt: Option<PathBuf>) -> anyhow::Result<()> {
         })
     );
     Ok(())
+}
+
+fn error_code(message: &str) -> &str {
+    message
+        .split(|c: char| c.is_whitespace() || c == ':')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("local_preflight_blocked")
+}
+
+fn run_preflight(
+    input_opt: Option<PathBuf>,
+    cache_opt: Option<PathBuf>,
+    max_input_bytes: u64,
+) -> anyhow::Result<()> {
+    let input_path = input_opt.ok_or_else(|| anyhow::anyhow!("local_input_required"))?;
+    let cache_directory =
+        cache_opt.ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
+    ensure!(max_input_bytes > 0, "local_input_bytes_limit");
+    let effective_limit = max_input_bytes.min(MAX_SINGLE_INPUT_BYTES);
+    let bytes = read_regular_file_bounded(&input_path, effective_limit, None, false)
+        .map_err(|_| anyhow::anyhow!("local_input_bytes_limit"))?;
+    let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
+    verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+
+    let outcome = (|| -> anyhow::Result<(f64, local::PreflightReport)> {
+        let input: ModelInput = solver_worker::study::json::from_slice(&bytes)?;
+        input.limits.bounds()?;
+        let needed_methods: BTreeSet<Uuid> = parse_item_methods(&input)?.into_iter().collect();
+        let cache =
+            load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed_methods)?;
+        let methods = VerifiedMethods::from_static(&cache, &input.methods)?;
+        let report = local::preflight(&bytes, &input, &methods)?;
+        Ok((input.amount, report))
+    })();
+
+    match outcome {
+        Ok((amount, report)) => {
+            println!(
+                "{}",
+                json!({
+                    "schemaVersion": 1,
+                    "status": "ready",
+                    "engine": "tiangong-native",
+                    "engineVersion": env!("CARGO_PKG_VERSION"),
+                    "profile": local::PROFILE,
+                    "amount": amount,
+                    "report": report,
+                    "blockers": [],
+                    "capabilities": capabilities(),
+                })
+            );
+            Ok(())
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let code = error_code(&message);
+            println!(
+                "{}",
+                json!({
+                    "schemaVersion": 1,
+                    "status": "blocked",
+                    "engine": "tiangong-native",
+                    "engineVersion": env!("CARGO_PKG_VERSION"),
+                    "profile": local::PROFILE,
+                    "blockers": [{
+                        "code": code,
+                        "message": message,
+                    }],
+                    "capabilities": capabilities(),
+                })
+            );
+            anyhow::bail!("local_preflight_blocked");
+        }
+    }
 }
 
 fn run_single(

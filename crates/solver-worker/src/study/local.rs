@@ -10,6 +10,30 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROFILE: &str = "lca.model-local.v1";
+const MAX_REPORTED_UNMATCHED_FLOWS: usize = 50;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreflightMethodMapping {
+    pub method_id: String,
+    pub method_version: String,
+    pub characterized_count: usize,
+    pub unmatched_count: usize,
+    pub unmatched_flow_ids: Vec<String>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreflightReport {
+    pub process_count: usize,
+    pub view_count: usize,
+    pub inventory_count: usize,
+    pub method_count: usize,
+    pub nonzero_count: usize,
+    pub max_residual: f64,
+    pub unmatched_by_method: Vec<PreflightMethodMapping>,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelInput {
@@ -329,4 +353,78 @@ pub fn execute(input: &PreparedInput) -> anyhow::Result<StudyResult> {
     let started = std::time::Instant::now();
     compile::validate_execution_profile(input, PROFILE)?;
     compile::execute_validated(input, started)
+}
+
+/// Validate, compile, and verify solvability of a local model without creating a Run.
+/// Explicitly reports inventory flows lacking a factor in each selected method so
+/// downstream comparisons never confuse unmapped external flows with true zero impacts.
+pub fn preflight(
+    bytes: &[u8],
+    input: &ModelInput,
+    methods: &VerifiedMethods,
+) -> anyhow::Result<PreflightReport> {
+    let prepared = prepare(bytes, input, methods)?;
+    let result = execute(&prepared)?;
+    let n = &prepared.numeric;
+    let nonzero_count =
+        n.a.iter()
+            .chain(&n.b)
+            .chain(&n.c)
+            .flatten()
+            .filter(|v| **v != 0.0)
+            .count();
+    let mut unmatched_by_method = Vec::with_capacity(methods.axes.len());
+    for (row, axis) in methods.axes.iter().enumerate() {
+        let matched_keys: BTreeSet<(&str, &str, &str)> = methods.factors[row]
+            .iter()
+            .map(|f| {
+                (
+                    f.flow.id.as_str(),
+                    f.flow.version.as_str(),
+                    f.direction.as_str(),
+                )
+            })
+            .collect();
+        let mut characterized_count = 0usize;
+        let mut unmatched_count = 0usize;
+        let mut unmatched_flow_ids = Vec::new();
+        let mut seen_unmatched = BTreeSet::new();
+        let mut truncated = false;
+        for inv in &n.inventory_axes {
+            let key = (
+                inv.flow.id.as_str(),
+                inv.flow.version.as_str(),
+                inv.direction.as_str(),
+            );
+            if matched_keys.contains(&key) {
+                characterized_count += 1;
+            } else {
+                unmatched_count += 1;
+                if seen_unmatched.insert(inv.flow.id.as_str()) {
+                    if unmatched_flow_ids.len() < MAX_REPORTED_UNMATCHED_FLOWS {
+                        unmatched_flow_ids.push(inv.flow.id.clone());
+                    } else {
+                        truncated = true;
+                    }
+                }
+            }
+        }
+        unmatched_by_method.push(PreflightMethodMapping {
+            method_id: axis.id.clone(),
+            method_version: axis.version.clone(),
+            characterized_count,
+            unmatched_count,
+            unmatched_flow_ids,
+            truncated,
+        });
+    }
+    Ok(PreflightReport {
+        process_count: prepared.model.instances.len(),
+        view_count: n.views.len(),
+        inventory_count: n.inventory_axes.len(),
+        method_count: n.method_axes.len(),
+        nonzero_count,
+        max_residual: result.max_residual,
+        unmatched_by_method,
+    })
 }

@@ -18,9 +18,9 @@ checkPaths:
   - crates/solver-worker/src/bin/study_compile.rs
   - crates/solver-worker/src/bin/model_calculate.rs
   - docs/agents/contracts/study-compiler-contract.md
-lastReviewedAt: 2026-12-23
-lastReviewedCommit: 9103d005c4e9dd436cda591627d706ac8e684cdb
-lastReviewedNote: "Worker #282. Preserved the bounded Study token parser. Prepared inputs must match the current shared calculation identity."
+lastReviewedAt: 2026-12-30
+lastReviewedCommit: 53db67b5e3fb7c8a53d636e61a96859075427f03
+lastReviewedNote: "Worker #454. Added non-Run-producing model_calculate --preflight mode, local::preflight mapping diagnostics, and M0 scientific verification tests."
 related:
   - study-p0-calculation-profile.md
   - ../repo-validation.md
@@ -293,7 +293,7 @@ existing empty-axis admission rule. For this local profile, an absent factor in 
 The local executable reads an explicitly provided factor directory with the
 existing verified static loader, then invokes the shared compiler/core. No DB,
 queue, credentials, automatic provider selection, download or retry is required.
-`--describe` reports the input profile and resource defaults without loading data; `--check --static-cache <directory>` verifies the complete method cache and reports readiness without calculating or writing a Run. The binary builds in `solver-worker` as a thin entrypoint. The local package producer
+`--describe` reports the input profile and resource defaults without loading data; `--check --static-cache <directory>` verifies the complete method cache and reports readiness without calculating or writing a Run; `--preflight --input <file> --static-cache <directory>` validates, compiles, and verifies solvability of a local model without creating a Run directory, returning structured dimensions, balance residual, per-method unmatched elementary-flow visibility, and explicit `blocked` diagnostics when invalid. The binary builds in `solver-worker` as a thin entrypoint. The local package producer
 `scripts/package_model_runtime.py` bundles a target-native executable, its relocated
 native dependency closure and verified method assets for CLI installation on
 macOS ARM64, Linux glibc x64/ARM64 and Windows x64. Windows uses

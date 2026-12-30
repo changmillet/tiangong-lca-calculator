@@ -25,8 +25,8 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
-lastReviewedAt: "2026-12-29"
-lastReviewedCommit: "330e458484806a46205798ab2e5c7a0347ae611f"
+lastReviewedAt: 2026-12-30
+lastReviewedCommit: 53db67b3e5d3f574fb99e3dc875719ccc161b518
 lastReviewedNote: "Consolidated ci.yml into compile-once rust-verify on isolated local Linux pool with local PG16 and sccache, switched python-validator to uv, and replaced cargo install docpact with verified prebuilt 0.1.9."
 related:
   - AGENTS.md
