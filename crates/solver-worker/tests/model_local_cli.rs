@@ -18,6 +18,7 @@ fn describe_is_data_free_and_exposes_actual_local_capability() {
     assert_eq!(value["limits"]["maxInstances"], 64);
     assert_eq!(value["capabilities"]["batch"], true);
     assert_eq!(value["capabilities"]["indexedCache"], true);
+    assert_eq!(value["capabilities"]["preflight"], true);
     assert_eq!(value["capabilities"]["verifyFull"], true);
     assert_ne!(value["engineVersion"].as_str().expect("version"), "");
 }
@@ -35,6 +36,36 @@ fn setup_checks_reject_conflicting_modes_and_missing_cache_without_outputs() {
         vec!["--verify-full", "--static-cache", "absent-cache"],
         vec!["--build-index"],
         vec!["--build-index", "--static-cache", "absent-cache"],
+        vec!["--preflight"],
+        vec!["--preflight", "--static-cache", "absent-cache"],
+        vec!["--preflight", "--input", "absent"],
+        vec![
+            "--preflight",
+            "--input",
+            "absent",
+            "--static-cache",
+            "absent-cache",
+            "--output-dir",
+            "run-out",
+        ],
+        vec!["--preflight", "--check", "--input", "absent"],
+        vec!["--preflight", "--describe"],
+        vec![
+            "--preflight",
+            "--batch",
+            "absent.json",
+            "--static-cache",
+            "absent-cache",
+        ],
+        vec![
+            "--preflight",
+            "--jobs",
+            "2",
+            "--input",
+            "absent",
+            "--static-cache",
+            "absent-cache",
+        ],
         vec!["--jobs", "2", "--static-cache", "absent-cache"],
         vec![
             "--batch",

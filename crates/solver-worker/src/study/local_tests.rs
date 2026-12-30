@@ -445,3 +445,184 @@ fn same_signed_ports_explain_both_sides_without_rewriting_amounts() {
     );
     assert!(compile(&signed_background("Output", 0.0, "Input", 2.0, true)).is_err());
 }
+
+#[test]
+fn local_preflight_reports_dimensions_unmatched_flows_and_blocks_invalid_models() {
+    let input = foreground_background();
+    let bytes = serde_json::to_vec(&input).unwrap();
+    let ok = local::preflight(&bytes, &input, &methods()).unwrap();
+    assert_eq!(ok.process_count, 2);
+    assert_eq!(ok.view_count, 2);
+    assert_eq!(ok.inventory_count, 1);
+    assert_eq!(ok.method_count, 1);
+    assert!(ok.max_residual <= 1e-12);
+    assert_eq!(ok.unmatched_by_method.len(), 1);
+    assert_eq!(ok.unmatched_by_method[0].characterized_count, 1);
+    assert_eq!(ok.unmatched_by_method[0].unmatched_count, 0);
+
+    // Explicit zero factor counts as characterized; absent factor counts as unmatched
+    // so downstream mixed-library comparisons never mistake unmapped flows for zero impact.
+    let mut zero_factor = methods();
+    zero_factor.factors[0][0].value = 0.0;
+    let zero_report = local::preflight(&bytes, &input, &zero_factor).unwrap();
+    assert_eq!(zero_report.unmatched_by_method[0].characterized_count, 1);
+    assert_eq!(zero_report.unmatched_by_method[0].unmatched_count, 0);
+
+    let mut unmapped = methods();
+    unmapped.factors[0].clear();
+    let unmapped_report = local::preflight(&bytes, &input, &unmapped).unwrap();
+    assert_eq!(
+        unmapped_report.unmatched_by_method[0].characterized_count,
+        0
+    );
+    assert_eq!(unmapped_report.unmatched_by_method[0].unmatched_count, 1);
+    assert_eq!(
+        unmapped_report.unmatched_by_method[0].unmatched_flow_ids,
+        vec!["emission".to_string()]
+    );
+    assert!(!unmapped_report.unmatched_by_method[0].truncated);
+
+    // Incompatible unit blocks preflight without writing any artifacts.
+    let mut bad_unit = foreground_background();
+    bad_unit.backgrounds[0]["data"]["items"][0]["key"]["unit"]["name"] = json!("g");
+    assert!(
+        local::preflight(
+            &serde_json::to_vec(&bad_unit).unwrap(),
+            &bad_unit,
+            &methods()
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("inventory_unit_mismatch")
+    );
+}
+
+#[test]
+fn m0_scientific_cases_cover_cycles_allocation_compartments_and_paired_scenarios() {
+    // 1. Cyclic technosphere A <-> B with spectral radius < 1 solves (I - A)^-1 y exactly:
+    //    a outputs 1.0 prodA, consumes 0.5 prodB, emits 1.0
+    //    b outputs 1.0 prodB, consumes 0.5 prodA, emits 2.0
+    //    x_a = 1 / (1 - 0.25) = 4/3, x_b = 2/3, g = 4/3 * 1 + 2/3 * 2 = 8/3, h = 16/3.
+    let cyclic_source = input(
+        vec![
+            process(
+                "pa",
+                vec![
+                    raw_exchange("p", "prodA", "Output", 1.0),
+                    raw_exchange("i", "prodB", "Input", 0.5),
+                    raw_exchange("e", "emission", "Output", 1.0),
+                ],
+            ),
+            process(
+                "pb",
+                vec![
+                    raw_exchange("p", "prodB", "Output", 1.0),
+                    raw_exchange("i", "prodA", "Input", 0.5),
+                    raw_exchange("e", "emission", "Output", 2.0),
+                ],
+            ),
+        ],
+        model(json!([
+            instance("a", "pa", json!([connection("prodA", "b")])),
+            instance("b", "pb", json!([connection("prodB", "a")]))
+        ])),
+        &["prodA", "prodB", "emission"],
+    );
+    let cyclic = local_input(cyclic_source);
+    let cyclic_res = local::execute(&compile(&cyclic).unwrap()).unwrap();
+    assert!((cyclic_res.x[0] - 4.0 / 3.0).abs() <= 1e-12);
+    assert!((cyclic_res.x[1] - 2.0 / 3.0).abs() <= 1e-12);
+    assert!((cyclic_res.g[0] - 8.0 / 3.0).abs() <= 1e-12);
+    assert!((cyclic_res.h[0] - 16.0 / 3.0).abs() <= 1e-12);
+
+    // Singular cycle (spectral radius == 1) must fail preflight/solve.
+    let mut singular = cyclic;
+    singular.datasets[0]["processDataSet"]["exchanges"]["exchange"][1]["resultingAmount"] =
+        json!(1.0);
+    singular.datasets[1]["processDataSet"]["exchanges"]["exchange"][1]["resultingAmount"] =
+        json!(1.0);
+    assert!(
+        local::preflight(
+            &serde_json::to_vec(&singular).unwrap(),
+            &singular,
+            &methods()
+        )
+        .is_err()
+    );
+
+    // 2. Multi-output co-product explicit allocation in local mode:
+    //    60% allocated to main product p (1 kg), 40% to co-product q (1 kg) -> g = 6.0, h = 12.0.
+    let mut multi_e = raw_exchange("e", "emission", "Output", 10.0);
+    multi_e["allocations"] = json!({
+        "allocation": [
+            {"@internalReferenceToCoProduct": "p", "@allocatedFraction": "60"},
+            {"@internalReferenceToCoProduct": "q", "@allocatedFraction": "40"}
+        ]
+    });
+    let multi_source = input(
+        vec![process(
+            "co",
+            vec![
+                raw_exchange("p", "product", "Output", 1.0),
+                raw_exchange("q", "coproduct", "Output", 1.0),
+                multi_e,
+            ],
+        )],
+        model(json!([instance("a", "co", json!([]))])),
+        &["product", "coproduct", "emission"],
+    );
+    let mut multi = local_input(multi_source);
+    multi.cutoffs.push(Cutoff {
+        port: Port {
+            instance_id: "a".into(),
+            exchange_id: "q".into(),
+        },
+        reason: "allocated co-product boundary".into(),
+    });
+    let multi_res = local::execute(&compile(&multi).unwrap()).unwrap();
+    assert!((multi_res.g[0] - 6.0).abs() <= 1e-12);
+    assert!((multi_res.h[0] - 12.0).abs() <= 1e-12);
+}
+
+#[test]
+fn m0_scientific_compartments_and_paired_scenarios() {
+    // 3. Distinct elementary flow directions (Output vs Input) stay on separate inventory axes.
+    let two_dir_source = input(
+        vec![process(
+            "dirp",
+            vec![
+                raw_exchange("p", "product", "Output", 1.0),
+                raw_exchange("e_out", "emission", "Output", 5.0),
+                raw_exchange("e_in", "emission", "Input", 3.0),
+            ],
+        )],
+        model(json!([instance("a", "dirp", json!([]))])),
+        &["product", "emission"],
+    );
+    let two_dir = local_input(two_dir_source);
+    let two_dir_bytes = serde_json::to_vec(&two_dir).unwrap();
+    let two_dir_pre = local::preflight(&two_dir_bytes, &two_dir, &methods()).unwrap();
+    assert_eq!(two_dir_pre.inventory_count, 2);
+    // Only Output direction has factor in methods(); Input stays explicitly unmatched.
+    assert_eq!(two_dir_pre.unmatched_by_method[0].characterized_count, 1);
+    assert_eq!(two_dir_pre.unmatched_by_method[0].unmatched_count, 1);
+
+    // 4. Avoided burden (negative elementary credit) & paired foreground scenario consistency.
+    let mut base_scenario = foreground_background();
+    let mut credit_scenario = foreground_background();
+    credit_scenario.datasets[0]["processDataSet"]["exchanges"]["exchange"][2]["resultingAmount"] =
+        json!(-2.0);
+    let base_res = local::execute(&compile(&base_scenario).unwrap()).unwrap();
+    let credit_res = local::execute(&compile(&credit_scenario).unwrap()).unwrap();
+    assert_eq!(base_res.h, vec![14.0]);
+    assert_eq!(credit_res.h, vec![8.0]);
+    // Scaling a shared functional parameter scales paired delta linearly.
+    base_scenario.amount = 2.5;
+    credit_scenario.amount = 2.5;
+    let base_scaled = local::execute(&compile(&base_scenario).unwrap()).unwrap();
+    let credit_scaled = local::execute(&compile(&credit_scenario).unwrap()).unwrap();
+    assert!(
+        ((credit_scaled.h[0] - base_scaled.h[0]) - 2.5 * (credit_res.h[0] - base_res.h[0])).abs()
+            <= 1e-12
+    );
+}
