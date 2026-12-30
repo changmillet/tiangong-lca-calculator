@@ -17,7 +17,7 @@ use super::{
 use anyhow::{Context, ensure};
 use std::{collections::BTreeSet, time::Instant};
 mod catalog;
-mod rng;
+pub(crate) mod rng;
 use rng::Drbg;
 
 pub fn number(text: &str) -> anyhow::Result<f64> {

@@ -17,7 +17,10 @@ use solver_worker::{
     static_lcia_index::{verify_static_lcia_index_if_present, write_static_lcia_index},
     study::{
         VerifiedMethods, artifact_bytes,
+        contracts::DatasetRef,
+        library_sparse,
         local::{self, ModelInput},
+        local_analysis,
     },
 };
 use uuid::Uuid;
@@ -28,6 +31,7 @@ const MAX_BATCH_JOBS: usize = 64;
 const MAX_BATCH_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_BATCH_TOTAL_INPUT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_SINGLE_INPUT_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_ANALYSIS_INPUT_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Parser)]
 #[allow(clippy::struct_excessive_bools)]
@@ -47,6 +51,12 @@ struct Args {
     #[arg(long)]
     output_dir: Option<PathBuf>,
     #[arg(long)]
+    output: Option<PathBuf>,
+    #[arg(long)]
+    library_dir: Option<PathBuf>,
+    #[arg(long)]
+    process_id: Option<String>,
+    #[arg(long)]
     check: bool,
     #[arg(long)]
     verify_full: bool,
@@ -54,6 +64,12 @@ struct Args {
     build_index: bool,
     #[arg(long)]
     preflight: bool,
+    #[arg(long)]
+    library_compile: bool,
+    #[arg(long)]
+    library_export_lci: bool,
+    #[arg(long)]
+    analyze_local: bool,
     #[arg(long)]
     describe: bool,
     #[arg(long, default_value_t = 4 * 1024 * 1024)]
@@ -103,6 +119,8 @@ fn capabilities() -> Value {
         "indexedCache": true,
         "preflight": true,
         "verifyFull": true,
+        "librarySparse": true,
+        "analyzeLocal": true,
     })
 }
 
@@ -174,17 +192,33 @@ fn canonicalize_output_target(path: &Path) -> anyhow::Result<PathBuf> {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let is_single_run = args.input.is_some() && !args.preflight;
+    let is_single_run =
+        args.input.is_some() && !args.preflight && !args.library_compile && !args.analyze_local;
     let mode_count = usize::from(args.describe)
         + usize::from(args.check)
         + usize::from(args.build_index)
         + usize::from(args.batch.is_some())
         + usize::from(args.preflight)
+        + usize::from(args.library_compile)
+        + usize::from(args.library_export_lci)
+        + usize::from(args.analyze_local)
         + usize::from(is_single_run);
     ensure!(mode_count <= 1, "local_mode_conflict");
     ensure!(!args.verify_full || args.check, "local_mode_conflict");
     ensure!(
         args.jobs.is_none() || args.batch.is_some(),
+        "local_mode_conflict"
+    );
+    ensure!(
+        args.library_dir.is_none() || args.library_export_lci,
+        "local_mode_conflict"
+    );
+    ensure!(
+        args.process_id.is_none() || args.library_export_lci,
+        "local_mode_conflict"
+    );
+    ensure!(
+        args.output.is_none() || args.library_export_lci || args.analyze_local,
         "local_mode_conflict"
     );
 
@@ -224,6 +258,31 @@ fn main() -> anyhow::Result<()> {
         return run_preflight(args.input, args.static_cache, args.max_input_bytes);
     }
 
+    if args.library_compile {
+        ensure!(args.static_cache.is_none(), "local_mode_conflict");
+        return run_library_compile(args.input, args.output_dir);
+    }
+
+    if args.library_export_lci {
+        ensure!(args.output_dir.is_none(), "local_mode_conflict");
+        return run_library_export_lci(
+            args.library_dir,
+            args.process_id,
+            args.output,
+            args.static_cache,
+        );
+    }
+
+    if args.analyze_local {
+        ensure!(args.output_dir.is_none(), "local_mode_conflict");
+        return run_analyze_local(
+            args.input,
+            args.static_cache,
+            args.output,
+            args.max_input_bytes,
+        );
+    }
+
     if let Some(batch_path) = args.batch {
         ensure!(args.output_dir.is_none(), "local_mode_conflict");
         let jobs = args.jobs.unwrap_or(1);
@@ -237,6 +296,94 @@ fn main() -> anyhow::Result<()> {
         args.static_cache,
         args.max_input_bytes,
     )
+}
+
+fn run_library_compile(
+    input_opt: Option<PathBuf>,
+    output_dir_opt: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let input_path = input_opt.ok_or_else(|| anyhow::anyhow!("local_input_required"))?;
+    let output_dir = output_dir_opt.ok_or_else(|| anyhow::anyhow!("local_output_required"))?;
+    let summary = library_sparse::compile_library_from_path(
+        &input_path,
+        &output_dir,
+        library_sparse::DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+    )?;
+    println!("{}", serde_json::to_string(&summary)?);
+    Ok(())
+}
+
+fn run_library_export_lci(
+    library_dir_opt: Option<PathBuf>,
+    process_id_opt: Option<String>,
+    output_opt: Option<PathBuf>,
+    cache_opt: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let library_dir =
+        library_dir_opt.ok_or_else(|| anyhow::anyhow!("local_library_dir_required"))?;
+    let process_id = process_id_opt.ok_or_else(|| anyhow::anyhow!("local_process_id_required"))?;
+    let output_path = output_opt.ok_or_else(|| anyhow::anyhow!("local_output_required"))?;
+    let methods = if let Some(cache_directory) = cache_opt {
+        let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
+        let meta = verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+        let refs: Vec<DatasetRef> = meta
+            .methods
+            .iter()
+            .map(|m| DatasetRef {
+                id: m.method_id.to_string(),
+                version: m.method_version.clone(),
+            })
+            .collect();
+        let needed: BTreeSet<Uuid> = meta.methods.iter().map(|m| m.method_id).collect();
+        let bundle = load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed)?;
+        Some(VerifiedMethods::from_static(&bundle, &refs)?)
+    } else {
+        None
+    };
+    let summary = library_sparse::export_lci(
+        &library_dir,
+        &process_id,
+        &output_path,
+        methods.as_ref(),
+        library_sparse::DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+    )?;
+    println!("{}", serde_json::to_string(&summary)?);
+    Ok(())
+}
+
+fn run_analyze_local(
+    input_opt: Option<PathBuf>,
+    cache_opt: Option<PathBuf>,
+    output_opt: Option<PathBuf>,
+    max_input_bytes: u64,
+) -> anyhow::Result<()> {
+    let input_path = input_opt.ok_or_else(|| anyhow::anyhow!("local_input_required"))?;
+    let cache_directory =
+        cache_opt.ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
+    ensure!(max_input_bytes > 0, "local_input_bytes_limit");
+    let effective_limit = max_input_bytes.min(MAX_ANALYSIS_INPUT_BYTES);
+    let bytes = read_regular_file_bounded(&input_path, effective_limit, None, false)
+        .map_err(|_| anyhow::anyhow!("local_input_bytes_limit"))?;
+    let input: local_analysis::LocalAnalysisInput = serde_json::from_slice(&bytes)?;
+    let needed_methods = local_analysis::collect_method_uuids(&input)?;
+    let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
+    let cache = load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed_methods)?;
+    let result = local_analysis::execute_local_analysis(&input, |refs| {
+        VerifiedMethods::from_static(&cache, refs)
+    })?;
+    let encoded = serde_json::to_vec_pretty(&result)?;
+    if let Some(output_path) = output_opt {
+        let parent = output_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        std::io::Write::write_all(&mut temp, &encoded)?;
+        temp.persist(&output_path)
+            .map_err(|e| anyhow::anyhow!("local_output_persist_failed: {}", e.error))?;
+    }
+    println!("{}", String::from_utf8(encoded)?);
+    Ok(())
 }
 
 fn run_check(cache_opt: Option<PathBuf>, verify_full: bool) -> anyhow::Result<()> {

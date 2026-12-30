@@ -24,8 +24,8 @@ checkPaths:
   - crates/solver-worker/src/bin/review_quality_diagnostic_runner.rs
   - crates/**
   - supabase/migrations/**
-lastReviewedAt: 2026-12-27
-lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedAt: 2026-12-30
+lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
 lastReviewedNote: "Worker #447. Edge binds the scope and method source for v2 builds and solves. Legacy extra fields are optional."
 related:
   - AGENTS.md
