@@ -712,6 +712,33 @@ fn sample_gamma_ge_one(shape: f64, rng: &mut Drbg) -> f64 {
 }
 
 #[allow(clippy::float_cmp)]
+fn sample_triangular_inverse(min: f64, mode: f64, max: f64, u: f64) -> f64 {
+    if min == max {
+        return min;
+    }
+    let range = max - min;
+    let raw = if range.is_finite() {
+        let f = ((mode - min) / range).clamp(0.0, 1.0);
+        if u < f {
+            min + range * (u * f).sqrt()
+        } else {
+            max - range * ((1.0 - u) * (1.0 - f)).sqrt()
+        }
+    } else {
+        let half_range = max * 0.5 - min * 0.5;
+        let f = ((mode * 0.5 - min * 0.5) / half_range).clamp(0.0, 1.0);
+        if u < f {
+            let offset = half_range * (u * f).sqrt();
+            (min + offset) + offset
+        } else {
+            let offset = half_range * ((1.0 - u) * (1.0 - f)).sqrt();
+            (max - offset) - offset
+        }
+    };
+    raw.clamp(min, max)
+}
+
+#[allow(clippy::float_cmp)]
 fn sample_distribution(dist: &LocalDistribution, rng: &mut Drbg) -> anyhow::Result<f64> {
     let val = match dist {
         LocalDistribution::Fixed { value } => *value,
@@ -723,25 +750,13 @@ fn sample_distribution(dist: &LocalDistribution, rng: &mut Drbg) -> anyhow::Resu
             }
         }
         LocalDistribution::Triangular { min, mode, max } => {
-            if min == max {
-                *min
-            } else {
-                let u = rng.uniform();
-                let span = max - min;
-                let fc = (mode - min) / span;
-                let raw = if u < fc {
-                    min + (u * span * (mode - min)).sqrt()
-                } else {
-                    max - ((1.0 - u) * span * (max - mode)).sqrt()
-                };
-                raw.clamp(*min, *max)
-            }
+            sample_triangular_inverse(*min, *mode, *max, rng.uniform())
         }
         LocalDistribution::Normal { mean, sd, min, max } => {
             if *sd == 0.0 {
                 *mean
             } else {
-                sample_normal_bounded(*mean, *sd, *min, *max, rng)
+                sample_normal_bounded(*mean, *sd, *min, *max, rng)?
             }
         }
         LocalDistribution::LogNormal { median, sigma } => {
@@ -791,19 +806,19 @@ fn sample_normal_bounded(
     min: Option<f64>,
     max: Option<f64>,
     rng: &mut Drbg,
-) -> f64 {
+) -> anyhow::Result<f64> {
     if min.is_none() && max.is_none() {
-        return mean + sd * sample_standard_normal(rng);
+        return Ok(mean + sd * sample_standard_normal(rng));
     }
     let lo = min.unwrap_or(f64::NEG_INFINITY);
     let hi = max.unwrap_or(f64::INFINITY);
     for _ in 0..MAX_NORMAL_REJECTIONS {
         let candidate = mean + sd * sample_standard_normal(rng);
         if candidate >= lo && candidate <= hi {
-            return candidate;
+            return Ok(candidate);
         }
     }
-    (mean + sd * sample_standard_normal(rng)).clamp(lo, hi)
+    bail!("analysis_bounded_normal_rejection_exhausted")
 }
 
 impl CompiledDag {
@@ -1001,7 +1016,7 @@ fn evaluate_scenario_in_memory(
             }
         }
     }
-    let (numeric, _coverage) = compile::compile_numeric(
+    let (numeric, _coverage, _unmatched) = compile::compile_numeric(
         &scenario.working_model,
         &scenario.method_refs,
         None,
@@ -1033,7 +1048,11 @@ fn count_f64(n: usize) -> anyhow::Result<f64> {
     ))
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::float_cmp
+)]
 fn quantile_type7(sorted: &[f64], p: f64) -> anyhow::Result<f64> {
     ensure!(
         !sorted.is_empty() && (0.0..=1.0).contains(&p),
@@ -1042,31 +1061,43 @@ fn quantile_type7(sorted: &[f64], p: f64) -> anyhow::Result<f64> {
     let h = count_f64(sorted.len() - 1)? * p;
     let j = h.floor() as usize;
     let w = h - count_f64(j)?;
-    let val = if w == 0.0 || j + 1 >= sorted.len() {
+    let val = if w == 0.0 || j + 1 >= sorted.len() || sorted[j] == sorted[j + 1] {
         sorted[j]
     } else {
         sorted[j] * (1.0 - w) + sorted[j + 1] * w
     };
-    ensure!(val.is_finite(), "local_analysis_stat_nonfinite");
+    ensure!(val.is_finite(), "analysis_nonfinite_statistic");
     Ok(if val == 0.0 { 0.0 } else { val })
 }
 
 fn summarize_samples(samples: &[f64]) -> anyhow::Result<WelfordSummary> {
     ensure!(samples.len() >= 2, "local_analysis_sample_count");
-    let mut mean = 0.0_f64;
-    let mut m2 = 0.0_f64;
-    for (idx, &x) in samples.iter().enumerate() {
-        ensure!(x.is_finite(), "local_analysis_stat_nonfinite");
-        let n = count_f64(idx + 1)?;
-        let delta = x - mean;
-        mean += delta / n;
-        m2 += delta * (x - mean);
+    let mut scale = 0.0_f64;
+    for &x in samples {
+        ensure!(x.is_finite(), "analysis_nonfinite_statistic");
+        scale = scale.max(x.abs());
     }
-    let n_f = count_f64(samples.len())?;
-    let sd = (m2 / count_f64(samples.len() - 1)?).max(0.0).sqrt();
-    let mcse = sd / n_f.sqrt();
+    let (mean, sd, mcse) = if scale == 0.0 {
+        (0.0, 0.0, 0.0)
+    } else {
+        let mut scaled_mean = 0.0_f64;
+        let mut scaled_m2 = 0.0_f64;
+        for (idx, &x) in samples.iter().enumerate() {
+            let sx = x / scale;
+            let n = count_f64(idx + 1)?;
+            let delta = sx - scaled_mean;
+            scaled_mean += delta / n;
+            scaled_m2 += delta * (sx - scaled_mean);
+        }
+        let n_f = count_f64(samples.len())?;
+        let scaled_sd = (scaled_m2 / count_f64(samples.len() - 1)?).max(0.0).sqrt();
+        let scaled_mcse = scaled_sd / n_f.sqrt();
+        (scaled_mean * scale, scaled_sd * scale, scaled_mcse * scale)
+    };
     let mut sorted = samples.to_vec();
     sorted.sort_by(f64::total_cmp);
+    let min = normalize_zero(sorted[0]);
+    let max = normalize_zero(sorted[sorted.len() - 1]);
     let quantiles = QuantileSummary {
         p2_5: quantile_type7(&sorted, 0.025)?,
         p5: quantile_type7(&sorted, 0.05)?,
@@ -1074,12 +1105,25 @@ fn summarize_samples(samples: &[f64]) -> anyhow::Result<WelfordSummary> {
         p95: quantile_type7(&sorted, 0.95)?,
         p97_5: quantile_type7(&sorted, 0.975)?,
     };
+    ensure!(
+        mean.is_finite()
+            && sd.is_finite()
+            && mcse.is_finite()
+            && min.is_finite()
+            && max.is_finite()
+            && quantiles.p2_5.is_finite()
+            && quantiles.p5.is_finite()
+            && quantiles.p50.is_finite()
+            && quantiles.p95.is_finite()
+            && quantiles.p97_5.is_finite(),
+        "analysis_nonfinite_statistic"
+    );
     Ok(WelfordSummary {
-        mean: if mean == 0.0 { 0.0 } else { mean },
-        sd,
-        mcse,
-        min: sorted[0],
-        max: sorted[sorted.len() - 1],
+        mean: normalize_zero(mean),
+        sd: normalize_zero(sd),
+        mcse: normalize_zero(mcse),
+        min,
+        max,
         quantiles,
     })
 }
@@ -1963,5 +2007,91 @@ mod tests {
                 .to_string()
                 .contains("local_analysis_expr_divide_by_zero")
         );
+    }
+
+    #[test]
+    fn triangular_and_sample_statistics_avoid_large_magnitude_overflow() {
+        // P2-02 (a): Triangular inverse CDF at large scale avoids range * (mode - min) overflow.
+        let expected_tri = 1e200 * 0.5_f64.sqrt();
+        let actual_tri = sample_triangular_inverse(0.0, 1e200, 1e200, 0.5);
+        assert!(actual_tri.is_finite());
+        assert!(
+            (actual_tri - expected_tri).abs() <= 1e-12 * expected_tri,
+            "actual_tri={actual_tri:e} expected_tri={expected_tri:e}"
+        );
+        assert!(actual_tri < 1e200);
+
+        let seed = hex::decode(TEST_SEED).unwrap();
+        let mut rng = Drbg::instantiate(&seed, &[], GENERATOR.as_bytes());
+        let big_tri = LocalDistribution::Triangular {
+            min: 0.0,
+            mode: 1e200,
+            max: 1e200,
+        };
+        let mut below_max = 0usize;
+        for _ in 0..100 {
+            let draw = sample_distribution(&big_tri, &mut rng).unwrap();
+            assert!(draw.is_finite() && (0.0..=1e200).contains(&draw));
+            if draw < 1e200 {
+                below_max += 1;
+            }
+        }
+        assert_eq!(below_max, 100);
+
+        // P2-02 (b): Max-abs scaled statistics produce exact finite mean, sd, mcse for [0.0, 1e200].
+        let summary = summarize_samples(&[0.0, 1e200]).unwrap();
+        let expected_sd = 1e200 * 0.5_f64.sqrt();
+        assert!(summary.mean.is_finite() && summary.sd.is_finite() && summary.mcse.is_finite());
+        assert!((summary.mean - 5e199).abs() <= 1e-12 * 5e199);
+        assert!((summary.sd - expected_sd).abs() <= 1e-12 * expected_sd);
+        assert!((summary.mcse - 5e199).abs() <= 1e-12 * 5e199);
+        assert_eq!(summary.min, 0.0);
+        assert_eq!(summary.max, 1e200);
+
+        // All-zero samples remain exact zero without division by zero.
+        let zero_summary = summarize_samples(&[0.0, 0.0, 0.0]).unwrap();
+        assert_eq!(zero_summary.mean, 0.0);
+        assert_eq!(zero_summary.sd, 0.0);
+        assert_eq!(zero_summary.mcse, 0.0);
+
+        // Truly non-representable standard deviation fails closed with analysis_nonfinite_statistic.
+        let err = summarize_samples(&[-f64::MAX, f64::MAX])
+            .err()
+            .expect("sd of [-f64::MAX, f64::MAX] exceeds f64::MAX")
+            .to_string();
+        assert!(err.contains("analysis_nonfinite_statistic"), "{err}");
+    }
+
+    #[test]
+    fn bounded_normal_fails_closed_on_rejection_exhaustion_without_clamping() {
+        let seed = hex::decode(TEST_SEED).unwrap();
+        let mut rng = Drbg::instantiate(&seed, &[], GENERATOR.as_bytes());
+
+        // Extreme far-tail bounds [40, 41] on N(0, 1) must fail closed instead of clamping to 40.0.
+        let unreachable = LocalDistribution::Normal {
+            mean: 0.0,
+            sd: 1.0,
+            min: Some(40.0),
+            max: Some(41.0),
+        };
+        let err = sample_distribution(&unreachable, &mut rng)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("analysis_bounded_normal_rejection_exhausted"),
+            "{err}"
+        );
+
+        // Feasible bounds [0, 2] on N(0, 1) succeed cleanly across draws.
+        let feasible = LocalDistribution::Normal {
+            mean: 0.0,
+            sd: 1.0,
+            min: Some(0.0),
+            max: Some(2.0),
+        };
+        for _ in 0..500 {
+            let draw = sample_distribution(&feasible, &mut rng).unwrap();
+            assert!((0.0..=2.0).contains(&draw), "draw={draw}");
+        }
     }
 }

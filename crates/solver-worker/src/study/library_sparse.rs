@@ -1058,21 +1058,41 @@ fn write_json_atomic(output_path: &Path, value: &Value) -> anyhow::Result<()> {
 // --- TIDAS package directory loader ---
 
 struct ResolvedFlow {
+    name: String,
     unit: String,
     unit_identity: Vec<DatasetRef>,
     kind: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SourceTraceProvider {
+    target_ref: Option<(String, Option<String>)>,
+    dataset_number: Option<String>,
+    name: Option<String>,
+}
+
+struct ReferenceSpec {
+    flow_id: String,
+    flow_version: String,
+    flow_name: String,
+    direction: String,
+    amount: f64,
+    unit: String,
+    unit_identity: Vec<DatasetRef>,
+}
+
 struct ParsedTidasExchange {
     flow_id: String,
     flow_version: String,
+    flow_name: String,
     direction: String,
     amount: f64,
     kind: String,
     unit: String,
     unit_identity: Vec<DatasetRef>,
     default_provider: Option<(String, Option<String>)>,
-    source_provider_number: Option<String>,
+    source_trace_provider: Option<SourceTraceProvider>,
+    explicit_provider_number: Option<String>,
 }
 
 struct ParsedTidasProcess {
@@ -1083,11 +1103,19 @@ struct ParsedTidasProcess {
     dataset_number: Option<String>,
     reference_flow_id: String,
     reference_flow_version: String,
+    reference_flow_name: String,
     reference_direction: String,
     reference_amount: f64,
     unit: String,
     unit_identity: Vec<DatasetRef>,
     exchanges: Vec<ParsedTidasExchange>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProviderSource {
+    ExplicitDefault,
+    SourceTrace,
+    ImplicitFlowDir,
 }
 
 fn sorted_json_files(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
@@ -1266,9 +1294,11 @@ fn load_tidas_flows(
             .context("library_tidas_unitgroup_missing")?
             .clone();
         let kind = json_text(&ds["modellingAndValidation"]["LCIMethod"]["typeOfDataSet"])?;
+        let name = localized_name(&ds["flowInformation"]["dataSetInformation"]["name"]["baseName"]);
         out.insert(
             (id, ver),
             ResolvedFlow {
+                name,
                 unit,
                 unit_identity: vec![prop_ref, ug_ref],
                 kind,
@@ -1301,19 +1331,7 @@ fn extract_dataset_number(ds: &Value) -> Option<String> {
     None
 }
 
-fn extract_exchange_default_provider(ex: &Value) -> Option<(String, Option<String>)> {
-    let other = &ex["common:other"];
-    let trace_payload = &other["tidasimport:sourceTrace"]["payload"];
-    let raw = [
-        &other["tiangong:defaultProvider"],
-        &other["defaultProvider"],
-        &ex["defaultProvider"],
-        &trace_payload["exchangeMetadata"]["providerRefId"],
-        &trace_payload["sourceTrace"]["sourceIdentifiers"]["providerProcessId"],
-    ]
-    .into_iter()
-    .find(|v| !v.is_null())?;
-
+fn parse_provider_ref(raw: &Value) -> Option<(String, Option<String>)> {
     if let Some(s) = json_opt_text(raw) {
         return Some((s, None));
     }
@@ -1324,15 +1342,55 @@ fn extract_exchange_default_provider(ex: &Value) -> Option<(String, Option<Strin
     Some((id, ver))
 }
 
-fn extract_exchange_provider_number(ex: &Value) -> Option<String> {
+fn extract_explicit_default_provider(ex: &Value) -> Option<(String, Option<String>)> {
     let other = &ex["common:other"];
-    let trace_payload = &other["tidasimport:sourceTrace"]["payload"];
-    for candidate in [
-        &other["tiangong:sourceProviderDatasetNumber"],
-        &other["sourceProviderDatasetNumber"],
+    let raw = [
+        &other["tiangong:defaultProvider"],
+        &other["defaultProvider"],
+        &ex["defaultProvider"],
+    ]
+    .into_iter()
+    .find(|v| !v.is_null())?;
+    parse_provider_ref(raw)
+}
+
+fn extract_source_trace_provider(ex: &Value) -> Option<SourceTraceProvider> {
+    let trace_payload = &ex["common:other"]["tidasimport:sourceTrace"]["payload"];
+    if trace_payload.is_null() {
+        return None;
+    }
+    let target_ref = [
+        &trace_payload["exchangeMetadata"]["providerRefId"],
+        &trace_payload["sourceTrace"]["sourceIdentifiers"]["providerProcessId"],
+    ]
+    .into_iter()
+    .find(|v| !v.is_null())
+    .and_then(parse_provider_ref);
+    let dataset_number = [
         &trace_payload["exchangeMetadata"]["sourceProviderDatasetNumber"],
         &trace_payload["sourceTrace"]["sourceProviderDatasetNumber"],
         &trace_payload["sourceTrace"]["sourceIdentifiers"]["providerDatasetNumber"],
+    ]
+    .into_iter()
+    .find_map(json_opt_text);
+    let name = [
+        &trace_payload["exchangeMetadata"]["providerName"],
+        &trace_payload["sourceTrace"]["exchange"]["attributes"]["name"],
+    ]
+    .into_iter()
+    .find_map(json_opt_text);
+    (target_ref.is_some() || dataset_number.is_some()).then_some(SourceTraceProvider {
+        target_ref,
+        dataset_number,
+        name,
+    })
+}
+
+fn extract_explicit_provider_number(ex: &Value) -> Option<String> {
+    let other = &ex["common:other"];
+    for candidate in [
+        &other["tiangong:sourceProviderDatasetNumber"],
+        &other["sourceProviderDatasetNumber"],
         &ex["sourceProviderDatasetNumber"],
         &ex["@number"],
     ] {
@@ -1341,6 +1399,15 @@ fn extract_exchange_provider_number(ex: &Value) -> Option<String> {
         }
     }
     None
+}
+
+fn normalize_product_name(name: &str) -> Option<String> {
+    let normalized = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (!normalized.is_empty()).then_some(normalized)
 }
 
 fn exchange_amount_tidas(ex: &Value) -> anyhow::Result<f64> {
@@ -1398,7 +1465,7 @@ fn parse_tidas_process(
 
     let raw_exchanges = json_items(&ds["exchanges"]["exchange"]);
     let shares = compute_tidas_shares(&raw_exchanges, &ref_ex_id)?;
-    let mut ref_spec: Option<(String, String, String, f64, String, Vec<DatasetRef>)> = None;
+    let mut ref_spec: Option<ReferenceSpec> = None;
     let mut parsed_exchanges = Vec::new();
 
     for (raw, share) in raw_exchanges.into_iter().zip(shares) {
@@ -1412,38 +1479,34 @@ fn parse_tidas_process(
             .context("library_tidas_flow_missing")?;
         if ex_id == ref_ex_id {
             ensure!(ref_spec.is_none(), "library_tidas_duplicate_reference");
-            ref_spec = Some((
-                flow_ref.id,
-                flow_ref.version,
+            ref_spec = Some(ReferenceSpec {
+                flow_id: flow_ref.id,
+                flow_version: flow_ref.version,
+                flow_name: flow.name.clone(),
                 direction,
-                raw_amount,
-                flow.unit.clone(),
-                flow.unit_identity.clone(),
-            ));
+                amount: raw_amount,
+                unit: flow.unit.clone(),
+                unit_identity: flow.unit_identity.clone(),
+            });
             continue;
         }
         let amount = normalized_amount(raw_amount, share, 1.0)?;
         parsed_exchanges.push(ParsedTidasExchange {
             flow_id: flow_ref.id,
             flow_version: flow_ref.version,
+            flow_name: flow.name.clone(),
             direction,
             amount,
             kind: flow.kind.clone(),
             unit: flow.unit.clone(),
             unit_identity: flow.unit_identity.clone(),
-            default_provider: extract_exchange_default_provider(raw),
-            source_provider_number: extract_exchange_provider_number(raw),
+            default_provider: extract_explicit_default_provider(raw),
+            source_trace_provider: extract_source_trace_provider(raw),
+            explicit_provider_number: extract_explicit_provider_number(raw),
         });
     }
 
-    let (
-        reference_flow_id,
-        reference_flow_version,
-        reference_direction,
-        reference_amount,
-        unit,
-        unit_identity,
-    ) = ref_spec.context("library_tidas_reference_exchange_missing")?;
+    let ref_spec = ref_spec.context("library_tidas_reference_exchange_missing")?;
 
     Ok(ParsedTidasProcess {
         id,
@@ -1451,12 +1514,13 @@ fn parse_tidas_process(
         name,
         location,
         dataset_number,
-        reference_flow_id,
-        reference_flow_version,
-        reference_direction,
-        reference_amount,
-        unit,
-        unit_identity,
+        reference_flow_id: ref_spec.flow_id,
+        reference_flow_version: ref_spec.flow_version,
+        reference_flow_name: ref_spec.flow_name,
+        reference_direction: ref_spec.direction,
+        reference_amount: ref_spec.amount,
+        unit: ref_spec.unit,
+        unit_identity: ref_spec.unit_identity,
         exchanges: parsed_exchanges,
     })
 }
@@ -1468,7 +1532,7 @@ fn link_tidas_processes(
     let mut by_id_ver: HashMap<(&str, &str), usize> = HashMap::with_capacity(parsed.len());
     let mut by_id: HashMap<&str, Vec<usize>> = HashMap::with_capacity(parsed.len());
     let mut by_number: HashMap<&str, Vec<usize>> = HashMap::new();
-    let mut by_flow_dir: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+    let mut by_flow_dir: HashMap<(&str, &str, &str), Vec<usize>> = HashMap::new();
 
     for (idx, p) in parsed.iter().enumerate() {
         ensure!(
@@ -1482,7 +1546,11 @@ fn link_tidas_processes(
             by_number.entry(num).or_default().push(idx);
         }
         by_flow_dir
-            .entry((p.reference_flow_id.as_str(), p.reference_direction.as_str()))
+            .entry((
+                p.reference_flow_id.as_str(),
+                p.reference_flow_version.as_str(),
+                p.reference_direction.as_str(),
+            ))
             .or_default()
             .push(idx);
     }
@@ -1506,13 +1574,10 @@ fn link_tidas_processes(
             if ex.amount == 0.0 {
                 continue;
             }
-            let target_idx =
+            let (target_idx, source) =
                 resolve_tidas_exchange_provider(ex, &by_id_ver, &by_id, &by_number, &by_flow_dir)?;
             let target = &parsed[target_idx];
-            ensure!(
-                target.unit == ex.unit && target.unit_identity == ex.unit_identity,
-                "library_provider_unit_mismatch"
-            );
+            validate_resolved_provider(ex, target, source)?;
             tech.push(LibraryTechnosphereInput {
                 provider_process_id: target.id.clone(),
                 provider_process_version: Some(target.version.clone()),
@@ -1543,29 +1608,102 @@ fn link_tidas_processes(
     })
 }
 
+fn validate_resolved_provider(
+    ex: &ParsedTidasExchange,
+    target: &ParsedTidasProcess,
+    source: ProviderSource,
+) -> anyhow::Result<()> {
+    ensure!(
+        target.unit == ex.unit && target.unit_identity == ex.unit_identity,
+        "library_provider_unit_mismatch"
+    );
+    let ex_signed = signed_coefficient(parse_direction(&ex.direction)?, ex.amount)?;
+    let target_signed = signed_coefficient(
+        parse_direction(&target.reference_direction)?,
+        target.reference_amount,
+    )?;
+    let opposite_sign = ex_signed != 0.0
+        && target_signed != 0.0
+        && ex_signed.is_sign_positive() != target_signed.is_sign_positive();
+
+    match source {
+        ProviderSource::ExplicitDefault => {
+            ensure!(
+                target.reference_flow_id == ex.flow_id
+                    && target.reference_flow_version == ex.flow_version,
+                "library_provider_flow_mismatch"
+            );
+            ensure!(opposite_sign, "library_provider_direction_mismatch");
+        }
+        ProviderSource::SourceTrace => {
+            let exact_flow = target.reference_flow_id == ex.flow_id;
+            let name_match = {
+                let ex_names = [
+                    ex.source_trace_provider
+                        .as_ref()
+                        .and_then(|t| t.name.as_deref())
+                        .and_then(normalize_product_name),
+                    normalize_product_name(&ex.flow_name),
+                ];
+                let target_names = [
+                    normalize_product_name(&target.name),
+                    normalize_product_name(&target.reference_flow_name),
+                ];
+                ex_names
+                    .iter()
+                    .flatten()
+                    .any(|en| target_names.iter().flatten().any(|tn| en == tn))
+            };
+            ensure!(exact_flow || name_match, "library_provider_flow_mismatch");
+        }
+        ProviderSource::ImplicitFlowDir => {
+            ensure!(opposite_sign, "library_provider_direction_mismatch");
+        }
+    }
+    Ok(())
+}
+
 fn resolve_tidas_exchange_provider(
     ex: &ParsedTidasExchange,
     by_id_ver: &HashMap<(&str, &str), usize>,
     by_id: &HashMap<&str, Vec<usize>>,
     by_number: &HashMap<&str, Vec<usize>>,
-    by_flow_dir: &HashMap<(&str, &str), Vec<usize>>,
-) -> anyhow::Result<usize> {
+    by_flow_dir: &HashMap<(&str, &str, &str), Vec<usize>>,
+) -> anyhow::Result<(usize, ProviderSource)> {
     if let Some((pid, pver)) = &ex.default_provider {
-        return resolve_provider_target(pid, pver.as_deref(), by_id_ver, by_id);
+        return Ok((
+            resolve_provider_target(pid, pver.as_deref(), by_id_ver, by_id)?,
+            ProviderSource::ExplicitDefault,
+        ));
     }
-    if let Some(num) = ex.source_provider_number.as_deref() {
+    if let Some(trace) = &ex.source_trace_provider {
+        if let Some((pid, pver)) = &trace.target_ref {
+            return Ok((
+                resolve_provider_target(pid, pver.as_deref(), by_id_ver, by_id)?,
+                ProviderSource::SourceTrace,
+            ));
+        }
+        if let Some(num) = trace.dataset_number.as_deref() {
+            let candidates = by_number
+                .get(num)
+                .context("library_provider_number_not_found")?;
+            ensure!(candidates.len() == 1, "library_provider_number_ambiguous");
+            return Ok((candidates[0], ProviderSource::SourceTrace));
+        }
+    }
+    if let Some(num) = ex.explicit_provider_number.as_deref() {
         let candidates = by_number
             .get(num)
             .context("library_provider_number_not_found")?;
         ensure!(candidates.len() == 1, "library_provider_number_ambiguous");
-        return Ok(candidates[0]);
+        return Ok((candidates[0], ProviderSource::ExplicitDefault));
     }
     let provider_dir = opposite_direction(&ex.direction)?;
     let candidates = by_flow_dir
-        .get(&(ex.flow_id.as_str(), provider_dir))
+        .get(&(ex.flow_id.as_str(), ex.flow_version.as_str(), provider_dir))
         .context("library_unresolved_provider")?;
     ensure!(candidates.len() == 1, "library_ambiguous_provider");
-    Ok(candidates[0])
+    Ok((candidates[0], ProviderSource::ImplicitFlowDir))
 }
 
 #[cfg(test)]
@@ -1971,19 +2109,22 @@ mod tests {
                     "payload": {
                         "exchangeMetadata": {
                             "providerRefId": "648e3bb3-7b98-46f8-9da1-f45627c309ef",
-                            "sourceProviderDatasetNumber": "744754"
+                            "sourceProviderDatasetNumber": "744754",
+                            "providerName": "Electricity, medium voltage"
                         }
                     }
                 }
             }
         });
+        assert_eq!(extract_explicit_default_provider(&ex_val), None);
+        assert_eq!(extract_explicit_provider_number(&ex_val), None);
         assert_eq!(
-            extract_exchange_default_provider(&ex_val),
-            Some(("648e3bb3-7b98-46f8-9da1-f45627c309ef".into(), None))
-        );
-        assert_eq!(
-            extract_exchange_provider_number(&ex_val).as_deref(),
-            Some("744754")
+            extract_source_trace_provider(&ex_val),
+            Some(SourceTraceProvider {
+                target_ref: Some(("648e3bb3-7b98-46f8-9da1-f45627c309ef".into(), None)),
+                dataset_number: Some("744754".into()),
+                name: Some("Electricity, medium voltage".into()),
+            })
         );
 
         let flows = vec![
@@ -2043,5 +2184,249 @@ mod tests {
         assert_eq!(scores[0].characterized_flow_count, 1);
         assert_eq!(scores[0].unmatched_flow_count, 1);
         assert!((scores[0].value - 4.5).abs() < 1e-12);
+    }
+
+    fn write_named_tidas_base(pkg: &Path, flows: &[(&str, &str, &str, &str)]) {
+        for sub in ["processes", "flows", "flowproperties", "unitgroups"] {
+            std::fs::create_dir_all(pkg.join(sub)).unwrap();
+        }
+        std::fs::write(
+            pkg.join("unitgroups/kg.json"),
+            json!({"unitGroupDataSet":{"unitGroupInformation":{"dataSetInformation":{"common:UUID":"kg"},"quantitativeReference":{"referenceToReferenceUnit":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"units":{"unit":{"@dataSetInternalID":"0","name":"kg","meanValue":"1"}}}}).to_string(),
+        ).unwrap();
+        std::fs::write(
+            pkg.join("flowproperties/mass.json"),
+            json!({"flowPropertyDataSet":{"flowPropertiesInformation":{"dataSetInformation":{"common:UUID":"mass"},"quantitativeReference":{"referenceToReferenceUnitGroup":{"@refObjectId":"kg","@version":"1"}}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}}}}).to_string(),
+        ).unwrap();
+        for (fid, fver, fname, kind) in flows {
+            std::fs::write(
+                pkg.join(format!("flows/{fid}-{fver}.json")),
+                json!({"flowDataSet":{"flowInformation":{"dataSetInformation":{"common:UUID":fid,"name":{"baseName":{"@xml:lang":"en","#text":fname}}},"quantitativeReference":{"referenceToReferenceFlowProperty":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":fver}},"flowProperties":{"flowProperty":{"@dataSetInternalID":"0","meanValue":"1","referenceToFlowPropertyDataSet":{"@refObjectId":"mass","@version":"1"}}},"modellingAndValidation":{"LCIMethod":{"typeOfDataSet":kind}}}}).to_string(),
+            ).unwrap();
+        }
+    }
+
+    #[test]
+    fn explicit_default_provider_rejects_cross_product_version_and_sign_mismatches() {
+        // (1) Cross-product defaultProvider sharing only kg fails with library_provider_flow_mismatch.
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("cross-product");
+        write_named_tidas_base(
+            &pkg,
+            &[
+                ("flow-root", "1", "Root product", "Product flow"),
+                ("flow-steel", "1", "Steel", "Product flow"),
+                ("flow-concrete", "1", "Concrete", "Product flow"),
+            ],
+        );
+        std::fs::write(
+            pkg.join("processes/p-concrete.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-concrete","name":{"baseName":"Concrete"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[{"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-concrete","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0}]}}}).to_string(),
+        ).unwrap();
+        std::fs::write(
+            pkg.join("processes/p-root.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-root","name":{"baseName":"Root"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-root","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0},
+                {"@dataSetInternalID":"1","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"1"},"exchangeDirection":"Input","resultingAmount":2.0,"common:other":{"tiangong:defaultProvider":{"@refObjectId":"proc-concrete","@version":"1"}}}
+            ]}}}).to_string(),
+        ).unwrap();
+        let err = compile_library_from_path(
+            &pkg,
+            &dir.path().join("out-1"),
+            DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("library_provider_flow_mismatch"), "{err}");
+
+        // (2) Same-sign defaultProvider fails with library_provider_direction_mismatch.
+        let pkg_sign = dir.path().join("same-sign");
+        write_named_tidas_base(
+            &pkg_sign,
+            &[
+                ("flow-root", "1", "Root product", "Product flow"),
+                ("flow-steel", "1", "Steel", "Product flow"),
+            ],
+        );
+        std::fs::write(
+            pkg_sign.join("processes/p-steel.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-steel","name":{"baseName":"Steel"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[{"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0}]}}}).to_string(),
+        ).unwrap();
+        std::fs::write(
+            pkg_sign.join("processes/p-root.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-root","name":{"baseName":"Root"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-root","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0},
+                {"@dataSetInternalID":"1","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"1"},"exchangeDirection":"Output","resultingAmount":2.0,"common:other":{"tiangong:defaultProvider":{"@refObjectId":"proc-steel","@version":"1"}}}
+            ]}}}).to_string(),
+        ).unwrap();
+        let err_sign = compile_library_from_path(
+            &pkg_sign,
+            &dir.path().join("out-2"),
+            DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err_sign.contains("library_provider_direction_mismatch"),
+            "{err_sign}"
+        );
+    }
+
+    #[test]
+    fn implicit_provider_lookup_requires_exact_flow_version_and_opposite_sign() {
+        let dir = tempfile::tempdir().unwrap();
+        // (1) Version mismatch fails implicit lookup.
+        let pkg_ver = dir.path().join("version-mismatch");
+        write_named_tidas_base(
+            &pkg_ver,
+            &[
+                ("flow-root", "1", "Root product", "Product flow"),
+                ("flow-steel", "1", "Steel", "Product flow"),
+                ("flow-steel", "2", "Steel", "Product flow"),
+            ],
+        );
+        std::fs::write(
+            pkg_ver.join("processes/p-steel.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-steel","name":{"baseName":"Steel"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[{"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0}]}}}).to_string(),
+        ).unwrap();
+        std::fs::write(
+            pkg_ver.join("processes/p-root.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-root","name":{"baseName":"Root"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-root","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0},
+                {"@dataSetInternalID":"1","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"2"},"exchangeDirection":"Input","resultingAmount":2.0}
+            ]}}}).to_string(),
+        ).unwrap();
+        let err_ver = compile_library_from_path(
+            &pkg_ver,
+            &dir.path().join("out-ver"),
+            DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err_ver.contains("library_unresolved_provider"), "{err_ver}");
+
+        // (2) Same-sign (negative Input against positive Output) fails implicit lookup.
+        let pkg_sign = dir.path().join("implicit-sign");
+        write_named_tidas_base(
+            &pkg_sign,
+            &[
+                ("flow-root", "1", "Root product", "Product flow"),
+                ("flow-steel", "1", "Steel", "Product flow"),
+            ],
+        );
+        std::fs::write(
+            pkg_sign.join("processes/p-steel.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-steel","name":{"baseName":"Steel"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[{"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0}]}}}).to_string(),
+        ).unwrap();
+        std::fs::write(
+            pkg_sign.join("processes/p-root.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-root","name":{"baseName":"Root"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-root","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0},
+                {"@dataSetInternalID":"1","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"1"},"exchangeDirection":"Input","resultingAmount":-2.0}
+            ]}}}).to_string(),
+        ).unwrap();
+        let err_sign = compile_library_from_path(
+            &pkg_sign,
+            &dir.path().join("out-sign"),
+            DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err_sign.contains("library_provider_direction_mismatch"),
+            "{err_sign}"
+        );
+    }
+
+    #[test]
+    fn source_trace_links_allow_bafu_name_matched_and_credit_exchanges_but_reject_unrelated_products()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        // (1) Valid BAFU EcoSpold1 sourceTrace: different UUIDv5 flow IDs with matching product
+        // name AND a negative credit exchange still compile and solve cleanly.
+        let pkg_ok = dir.path().join("bafu-valid");
+        write_named_tidas_base(
+            &pkg_ok,
+            &[
+                ("flow-root", "1", "Root product", "Product flow"),
+                (
+                    "flow-elec-ex",
+                    "1",
+                    "Electricity, medium voltage",
+                    "Product flow",
+                ),
+                (
+                    "flow-elec-ref",
+                    "1",
+                    "Electricity, medium voltage",
+                    "Product flow",
+                ),
+                ("co2", "1", "Carbon dioxide", "Elementary flow"),
+            ],
+        );
+        std::fs::write(
+            pkg_ok.join("processes/p-elec.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-elec","name":{"baseName":"Electricity, medium voltage"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-elec-ref","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0},
+                {"@dataSetInternalID":"1","referenceToFlowDataSet":{"@refObjectId":"co2","@version":"1"},"exchangeDirection":"Output","resultingAmount":2.0}
+            ]}}}).to_string(),
+        ).unwrap();
+        std::fs::write(
+            pkg_ok.join("processes/p-root.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-root","name":{"baseName":"Root"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-root","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0},
+                {"@dataSetInternalID":"1","referenceToFlowDataSet":{"@refObjectId":"flow-elec-ex","@version":"1"},"exchangeDirection":"Input","resultingAmount":3.0,"common:other":{"tidasimport:sourceTrace":{"payload":{"exchangeMetadata":{"providerRefId":"proc-elec","providerName":"Electricity, medium voltage"}}}}},
+                {"@dataSetInternalID":"2","referenceToFlowDataSet":{"@refObjectId":"flow-elec-ref","@version":"1"},"exchangeDirection":"Input","resultingAmount":-1.0,"common:other":{"tidasimport:sourceTrace":{"payload":{"exchangeMetadata":{"providerRefId":"proc-elec","providerName":"Electricity, medium voltage"}}}}}
+            ]}}}).to_string(),
+        ).unwrap();
+        let compiled_dir = dir.path().join("compiled-bafu");
+        let summary =
+            compile_library_from_path(&pkg_ok, &compiled_dir, DEFAULT_LIBRARY_MAX_MEMORY_BYTES)
+                .unwrap();
+        assert_eq!(summary.process_count, 2);
+        let lci_path = dir.path().join("root-bafu.lci.json");
+        export_lci(
+            &compiled_dir,
+            "proc-root",
+            &lci_path,
+            None,
+            DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+        )
+        .unwrap();
+        let lci: Value = serde_json::from_slice(&std::fs::read(&lci_path).unwrap()).unwrap();
+        // Net electricity demand = 3.0 - 1.0 = 2.0 -> co2 = 4.0
+        assert!((lci["data"]["items"][0]["amount"].as_f64().unwrap() - 4.0).abs() <= 1e-12);
+
+        // (2) Unrelated EcoSpold1 sourceTrace product ("Steel" -> "Concrete" sharing only kg) fails!
+        let pkg_bad = dir.path().join("bafu-unrelated");
+        write_named_tidas_base(
+            &pkg_bad,
+            &[
+                ("flow-root", "1", "Root product", "Product flow"),
+                ("flow-steel", "1", "Steel", "Product flow"),
+                ("flow-concrete", "1", "Concrete", "Product flow"),
+            ],
+        );
+        std::fs::write(
+            pkg_bad.join("processes/p-concrete.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-concrete","name":{"baseName":"Concrete"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-concrete","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0}
+            ]}}}).to_string(),
+        ).unwrap();
+        std::fs::write(
+            pkg_bad.join("processes/p-root.json"),
+            json!({"processDataSet":{"processInformation":{"dataSetInformation":{"common:UUID":"proc-root","name":{"baseName":"Root"}},"quantitativeReference":{"referenceToReferenceFlow":"0"}},"administrativeInformation":{"publicationAndOwnership":{"common:dataSetVersion":"1"}},"exchanges":{"exchange":[
+                {"@dataSetInternalID":"0","referenceToFlowDataSet":{"@refObjectId":"flow-root","@version":"1"},"exchangeDirection":"Output","resultingAmount":1.0},
+                {"@dataSetInternalID":"1","referenceToFlowDataSet":{"@refObjectId":"flow-steel","@version":"1"},"exchangeDirection":"Input","resultingAmount":2.0,"common:other":{"tidasimport:sourceTrace":{"payload":{"exchangeMetadata":{"providerRefId":"proc-concrete","providerName":"Steel"}}}}}
+            ]}}}).to_string(),
+        ).unwrap();
+        let err = compile_library_from_path(
+            &pkg_bad,
+            &dir.path().join("out-bad"),
+            DEFAULT_LIBRARY_MAX_MEMORY_BYTES,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("library_provider_flow_mismatch"), "{err}");
     }
 }

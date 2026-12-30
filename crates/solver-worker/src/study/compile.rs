@@ -1,8 +1,9 @@
 use super::{
     contracts::{
         Bounds, COMPILER, CalculationRef, CoverageGap, DatasetRef, Exchange, INPUT_SCHEMA,
-        Instance, InventoryAxis, MethodAxis, NormalizedModel, NumericInput, PROFILE, Port,
-        PreparedInput, RESULT_SCHEMA, SourceInput, StudyResult, View,
+        Instance, InventoryAxis, MethodAxis, MethodMappingEvidence, NormalizedModel, NumericInput,
+        PROFILE, Port, PreparedInput, RESULT_SCHEMA, SourceInput, StudyResult,
+        UnmatchedElementaryFlow, View,
     },
     identity::{artifact_bytes, semantic_hash, sha256},
     source,
@@ -240,10 +241,11 @@ fn calc_ref() -> CalculationRef {
     }
 }
 fn identities(input: &PreparedInput) -> anyhow::Result<(String, Option<String>)> {
-    let model = semantic_hash(
-        "study.model.v1",
-        &json!({"profileId":input.profile_id,"compilerVersion":input.compiler_version,"calculationContractRef":input.calculation_contract_ref,"model":input.model,"numeric":input.numeric,"coverage":input.coverage,"methodSourceHash":input.method_source_hash}),
-    )?;
+    let mut payload = json!({"profileId":input.profile_id,"compilerVersion":input.compiler_version,"calculationContractRef":input.calculation_contract_ref,"model":input.model,"numeric":input.numeric,"coverage":input.coverage,"methodSourceHash":input.method_source_hash});
+    if !input.unmatched_factor_columns.is_empty() {
+        payload["unmatchedFactorColumns"] = json!(input.unmatched_factor_columns);
+    }
+    let model = semantic_hash("study.model.v1", &payload)?;
     let hash=input.study_binding.as_ref().map(|b|semantic_hash("study.input.v1",&json!({"studyBinding":b,"modelHash":model,"profileId":input.profile_id,"compilerVersion":input.compiler_version,"calculationContractRef":input.calculation_contract_ref}))).transpose()?;
     Ok((model, hash))
 }
@@ -324,7 +326,7 @@ pub(super) fn compile_model(
     local_amount: Option<f64>,
     started: Instant,
 ) -> anyhow::Result<PreparedInput> {
-    let (numeric, coverage) = compile_numeric(
+    let (numeric, coverage, unmatched_factor_columns) = compile_numeric(
         &model,
         &source.method_refs,
         source.study_binding.as_ref(),
@@ -350,6 +352,7 @@ pub(super) fn compile_model(
         model,
         numeric,
         coverage,
+        unmatched_factor_columns,
         method_source_hash: methods.source_hash.clone(),
         limits: bounds.clone(),
     };
@@ -378,7 +381,7 @@ pub(super) fn compile_numeric(
     methods: &VerifiedMethods,
     bounds: &Bounds,
     local_amount: Option<f64>,
-) -> anyhow::Result<(NumericInput, Vec<CoverageGap>)> {
+) -> anyhow::Result<(NumericInput, Vec<CoverageGap>, Vec<Vec<usize>>)> {
     let mut ports = BTreeMap::new();
     for i in &model.instances {
         let p = Port {
@@ -576,6 +579,11 @@ pub(super) fn compile_numeric(
         y[reference_index] = amount;
     }
     let mut coverage = Vec::new();
+    let mut unmatched_factor_columns = if local_amount.is_some() {
+        vec![Vec::new(); methods.factors.len()]
+    } else {
+        Vec::new()
+    };
     for (row, factors) in methods.factors.iter().enumerate() {
         for (column, axis) in inventory_axes.iter().enumerate() {
             let matches = factors
@@ -593,8 +601,13 @@ pub(super) fn compile_numeric(
                     method: method_refs[row].clone(),
                     inventory_index: column,
                 });
+            } else {
+                unmatched_factor_columns[row].push(column);
             }
         }
+    }
+    if unmatched_factor_columns.iter().all(Vec::is_empty) {
+        unmatched_factor_columns.clear();
     }
     for value in a.iter_mut().chain(&mut b).chain(&mut c).flatten() {
         ensure!(value.is_finite(), "study_aggregate_overflow");
@@ -622,6 +635,7 @@ pub(super) fn compile_numeric(
             y,
         },
         coverage,
+        unmatched_factor_columns,
     ))
 }
 /// Evaluate amount*share/pivot without overflowing or erasing a finite intermediate.
@@ -765,6 +779,57 @@ pub(super) fn solve_numeric(
     })
 }
 
+fn build_method_mapping_evidence(input: &PreparedInput, g: &[f64]) -> Vec<MethodMappingEvidence> {
+    let n = &input.numeric;
+    n.method_axes
+        .iter()
+        .enumerate()
+        .map(|(row, axis)| {
+            let unmatched_cols = input
+                .unmatched_factor_columns
+                .get(row)
+                .map_or(&[][..], Vec::as_slice);
+            let mut characterized_flow_count = 0usize;
+            let mut explicit_zero_flow_count = 0usize;
+            let mut unmatched_flow_count = 0usize;
+            let mut unmatched_flows = Vec::new();
+            for (col, inv) in n.inventory_axes.iter().enumerate() {
+                let amount = g[col];
+                if amount == 0.0 {
+                    continue;
+                }
+                if unmatched_cols.binary_search(&col).is_ok() {
+                    unmatched_flow_count += 1;
+                    unmatched_flows.push(UnmatchedElementaryFlow {
+                        flow_id: inv.flow.id.clone(),
+                        flow_version: inv.flow.version.clone(),
+                        direction: inv.direction.clone(),
+                        amount,
+                    });
+                } else if n.c[row][col] == 0.0 {
+                    explicit_zero_flow_count += 1;
+                } else {
+                    characterized_flow_count += 1;
+                }
+            }
+            unmatched_flows.sort_by(|a, b| {
+                a.flow_id
+                    .cmp(&b.flow_id)
+                    .then_with(|| a.flow_version.cmp(&b.flow_version))
+                    .then_with(|| a.direction.cmp(&b.direction))
+            });
+            MethodMappingEvidence {
+                method_id: axis.id.clone(),
+                method_version: axis.version.clone(),
+                characterized_flow_count,
+                explicit_zero_flow_count,
+                unmatched_flow_count,
+                unmatched_flows,
+            }
+        })
+        .collect()
+}
+
 pub(super) fn execute_validated(
     input: &PreparedInput,
     started: Instant,
@@ -775,6 +840,11 @@ pub(super) fn execute_validated(
         elapsed_millis <= input.limits.max_elapsed_millis,
         "study_execution_time_limit"
     );
+    let method_mapping_evidence = if input.profile_id == super::local::PROFILE {
+        build_method_mapping_evidence(input, &solved.g)
+    } else {
+        Vec::new()
+    };
     Ok(StudyResult {
         schema_version: RESULT_SCHEMA.into(),
         profile_id: input.profile_id.clone(),
@@ -792,6 +862,7 @@ pub(super) fn execute_validated(
         elapsed_millis,
         business_pilot_qualified: false,
         complete_lcia_scores: input.coverage.is_empty(),
+        method_mapping_evidence,
     })
 }
 
@@ -825,6 +896,23 @@ pub(super) fn validate_execution_profile(
             && methods <= input.limits.max_methods,
         "study_execution_dimensions"
     );
+    ensure!(
+        profile == super::local::PROFILE || input.unmatched_factor_columns.is_empty(),
+        "study_execution_contract"
+    );
+    if !input.unmatched_factor_columns.is_empty() {
+        ensure!(
+            input.unmatched_factor_columns.len() == methods,
+            "study_matrix_dimensions"
+        );
+        for (row, cols) in input.unmatched_factor_columns.iter().enumerate() {
+            ensure!(
+                cols.windows(2).all(|w| w[0] < w[1])
+                    && cols.iter().all(|&col| col < rows && n.c[row][col] == 0.0),
+                "study_matrix_dimensions"
+            );
+        }
+    }
     ensure!(
         n.a.len() == size
             && n.a.iter().all(|r| r.len() == size)

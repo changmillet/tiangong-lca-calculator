@@ -215,6 +215,116 @@ fn method_specific_absence_is_normal_and_does_not_make_local_scores_incomplete()
     assert_eq!(result.g, vec![7.0]);
     assert_eq!(result.h, vec![0.0]);
     assert!(result.complete_lcia_scores);
+    assert_eq!(result.method_mapping_evidence.len(), 1);
+    let ev = &result.method_mapping_evidence[0];
+    assert_eq!(ev.method_id, "method");
+    assert_eq!(ev.method_version, "1");
+    assert_eq!(ev.characterized_flow_count, 0);
+    assert_eq!(ev.explicit_zero_flow_count, 0);
+    assert_eq!(ev.unmatched_flow_count, 1);
+    assert_eq!(
+        ev.unmatched_flows,
+        vec![UnmatchedElementaryFlow {
+            flow_id: "emission".into(),
+            flow_version: "1".into(),
+            direction: "Output".into(),
+            amount: 7.0,
+        }]
+    );
+}
+
+#[test]
+fn local_method_mapping_evidence_distinguishes_characterized_explicit_zero_and_unmatched_flows() {
+    let input = foreground_background();
+    let bytes = serde_json::to_vec(&input).unwrap();
+
+    // (a) Normal non-zero factor: characterized_flow_count == 1, zero explicit_zero/unmatched.
+    let normal_prepared = local::prepare(&bytes, &input, &methods()).unwrap();
+    let normal_result = local::execute(&normal_prepared).unwrap();
+    assert_eq!(normal_result.g, vec![7.0]);
+    assert_eq!(normal_result.h, vec![14.0]);
+    assert_eq!(normal_result.method_mapping_evidence.len(), 1);
+    assert_eq!(
+        normal_result.method_mapping_evidence[0].characterized_flow_count,
+        1
+    );
+    assert_eq!(
+        normal_result.method_mapping_evidence[0].explicit_zero_flow_count,
+        0
+    );
+    assert_eq!(
+        normal_result.method_mapping_evidence[0].unmatched_flow_count,
+        0
+    );
+    assert_eq!(
+        normal_result.method_mapping_evidence[0]
+            .unmatched_flows
+            .len(),
+        0
+    );
+
+    // (b) Explicit 0.0 factor: explicit_zero_flow_count == 1, unmatched_flow_count == 0.
+    let mut explicit_zero = methods();
+    explicit_zero.factors[0][0].value = 0.0;
+    let zero_prepared = local::prepare(&bytes, &input, &explicit_zero).unwrap();
+    let zero_result = local::execute(&zero_prepared).unwrap();
+    assert_eq!(zero_result.g, vec![7.0]);
+    assert_eq!(zero_result.h, vec![0.0]);
+    assert!(zero_result.complete_lcia_scores);
+    let zero_ev = &zero_result.method_mapping_evidence[0];
+    assert_eq!(zero_ev.characterized_flow_count, 0);
+    assert_eq!(zero_ev.explicit_zero_flow_count, 1);
+    assert_eq!(zero_ev.unmatched_flow_count, 0);
+    assert_eq!(zero_ev.unmatched_flows.len(), 0);
+
+    // (c) Verify camelCase JSON serialization on StudyResult and zero-inventory exclusion.
+    let mut absent = methods();
+    absent.factors[0].clear();
+    let absent_prepared = local::prepare(&bytes, &input, &absent).unwrap();
+    let absent_result = local::execute(&absent_prepared).unwrap();
+    let serialized = serde_json::to_value(&absent_result).unwrap();
+    let ev_json = &serialized["methodMappingEvidence"][0];
+    assert_eq!(ev_json["methodId"], "method");
+    assert_eq!(ev_json["methodVersion"], "1");
+    assert_eq!(ev_json["characterizedFlowCount"], 0);
+    assert_eq!(ev_json["explicitZeroFlowCount"], 0);
+    assert_eq!(ev_json["unmatchedFlowCount"], 1);
+    assert_eq!(ev_json["unmatchedFlows"][0]["flowId"], "emission");
+    assert_eq!(ev_json["unmatchedFlows"][0]["flowVersion"], "1");
+    assert_eq!(ev_json["unmatchedFlows"][0]["direction"], "Output");
+    assert_eq!(ev_json["unmatchedFlows"][0]["amount"], 7.0);
+
+    // Zero-amount inventory flows are excluded from mapping counts and unmatchedFlows.
+    let mut zero_inventory = foreground_background();
+    zero_inventory.backgrounds[0]["data"]["items"][0]["amount"] = json!(-2.0);
+    // fg emits 1.0 + 2 * (-2.0 / 2.0) = -1.0 -> set fg direct emission to 2.0 so net g == 0.0.
+    zero_inventory.datasets[0]["processDataSet"]["exchanges"]["exchange"][2]["resultingAmount"] =
+        json!(2.0);
+    let zi_bytes = serde_json::to_vec(&zero_inventory).unwrap();
+    let zi_prepared = local::prepare(&zi_bytes, &zero_inventory, &absent).unwrap();
+    let zi_result = local::execute(&zi_prepared).unwrap();
+    assert_eq!(zi_result.g, vec![0.0]);
+    assert_eq!(zi_result.method_mapping_evidence[0].unmatched_flow_count, 0);
+    assert_eq!(
+        zi_result.method_mapping_evidence[0].unmatched_flows.len(),
+        0
+    );
+
+    // (d) Hosted Study results omit methodMappingEvidence entirely (byte-compatible).
+    let hosted_prepared = prepare(
+        &serde_json::to_vec(&single()).unwrap(),
+        &methods(),
+        &Bounds::default(),
+    )
+    .unwrap();
+    let hosted_result = execute(&hosted_prepared).unwrap();
+    assert_eq!(hosted_result.method_mapping_evidence.len(), 0);
+    assert!(
+        serde_json::to_value(&hosted_result)
+            .unwrap()
+            .get("methodMappingEvidence")
+            .is_none()
+    );
 }
 
 #[test]
