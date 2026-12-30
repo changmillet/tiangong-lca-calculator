@@ -110,6 +110,20 @@ record!(CoverageGap {
     method: DatasetRef,
     inventory_index: usize
 });
+record!(UnmatchedElementaryFlow {
+    flow_id: String,
+    flow_version: String,
+    direction: String,
+    amount: f64
+});
+record!(MethodMappingEvidence {
+    method_id: String,
+    method_version: String,
+    characterized_flow_count: usize,
+    explicit_zero_flow_count: usize,
+    unmatched_flow_count: usize,
+    unmatched_flows: Vec<UnmatchedElementaryFlow>
+});
 record!(NumericInput { views: Vec<View>, inventory_axes: Vec<InventoryAxis>, method_axes: Vec<MethodAxis>, reference: View, a: Vec<Vec<f64>>, b: Vec<Vec<f64>>, c: Vec<Vec<f64>>, y: Vec<f64> });
 record!(Bounds {
     max_source_bytes: usize,
@@ -125,17 +139,47 @@ record!(Bounds {
     max_functional_unit_amount: f64,
     max_owned_bytes: usize
 });
-record!(PreparedInput {
-    schema_version: String, profile_id: String, compiler_version: String, calculation_contract_ref: CalculationRef,
-    source_hash: String, model_hash: String, input_hash: Option<String>, study_binding: Option<StudyBinding>, model: NormalizedModel,
-    numeric: NumericInput, coverage: Vec<CoverageGap>, method_source_hash: String, limits: Bounds
-});
-record!(StudyResult {
-    schema_version: String, profile_id: String, compiler_version: String, calculation_contract_ref: CalculationRef,
-    model_hash: String, input_hash: Option<String>, prepared_artifact_sha256: String, x: Vec<f64>, g: Vec<f64>, h: Vec<f64>,
-    coverage: Vec<CoverageGap>, quality_findings: Vec<String>, max_residual: f64, elapsed_millis: u64,
-    business_pilot_qualified: bool, complete_lcia_scores: bool
-});
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreparedInput {
+    pub schema_version: String,
+    pub profile_id: String,
+    pub compiler_version: String,
+    pub calculation_contract_ref: CalculationRef,
+    pub source_hash: String,
+    pub model_hash: String,
+    pub input_hash: Option<String>,
+    pub study_binding: Option<StudyBinding>,
+    pub model: NormalizedModel,
+    pub numeric: NumericInput,
+    pub coverage: Vec<CoverageGap>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmatched_factor_columns: Vec<Vec<usize>>,
+    pub method_source_hash: String,
+    pub limits: Bounds,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudyResult {
+    pub schema_version: String,
+    pub profile_id: String,
+    pub compiler_version: String,
+    pub calculation_contract_ref: CalculationRef,
+    pub model_hash: String,
+    pub input_hash: Option<String>,
+    pub prepared_artifact_sha256: String,
+    pub x: Vec<f64>,
+    pub g: Vec<f64>,
+    pub h: Vec<f64>,
+    pub coverage: Vec<CoverageGap>,
+    pub quality_findings: Vec<String>,
+    pub max_residual: f64,
+    pub elapsed_millis: u64,
+    pub business_pilot_qualified: bool,
+    pub complete_lcia_scores: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub method_mapping_evidence: Vec<MethodMappingEvidence>,
+}
 impl Default for Bounds {
     fn default() -> Self {
         Self {
