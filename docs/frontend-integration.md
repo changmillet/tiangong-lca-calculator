@@ -20,8 +20,8 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/edge-function-integration.md
   - docs/review-quality-diagnostic-contract.md
-lastReviewedAt: 2026-12-27
-lastReviewedCommit: d278f4dd53ad596aaf5a15f8b4ff26415edbc3b5
+lastReviewedAt: 2026-12-30
+lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
 lastReviewedNote: "Worker #447. Ordinary solve results remain available per indicator. Study analysis keeps its own frozen facts contract."
 related:
   - AGENTS.md

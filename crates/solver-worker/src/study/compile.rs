@@ -313,11 +313,7 @@ pub fn prepare(
     )
 }
 
-#[allow(
-    clippy::too_many_lines,
-    clippy::many_single_char_names,
-    clippy::too_many_arguments
-)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_model(
     bytes: &[u8],
     source: &SourceInput,
@@ -328,6 +324,61 @@ pub(super) fn compile_model(
     local_amount: Option<f64>,
     started: Instant,
 ) -> anyhow::Result<PreparedInput> {
+    let (numeric, coverage) = compile_numeric(
+        &model,
+        &source.method_refs,
+        source.study_binding.as_ref(),
+        bytes.len(),
+        normalized_owned_bytes,
+        methods,
+        bounds,
+        local_amount,
+    )?;
+    let mut input = PreparedInput {
+        schema_version: INPUT_SCHEMA.into(),
+        profile_id: if local_amount.is_some() {
+            super::local::PROFILE.into()
+        } else {
+            PROFILE.into()
+        },
+        compiler_version: COMPILER.into(),
+        calculation_contract_ref: calc_ref(),
+        source_hash: sha256(bytes),
+        model_hash: String::new(),
+        input_hash: None,
+        study_binding: source.study_binding.clone(),
+        model,
+        numeric,
+        coverage,
+        method_source_hash: methods.source_hash.clone(),
+        limits: bounds.clone(),
+    };
+    let (hash, input_hash) = identities(&input)?;
+    input.model_hash = hash;
+    input.input_hash = input_hash;
+    artifact_bytes(&input)?;
+    ensure!(
+        started.elapsed().as_millis() <= u128::from(bounds.max_elapsed_millis),
+        "study_compile_time_limit"
+    );
+    Ok(input)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    clippy::too_many_arguments
+)]
+pub(super) fn compile_numeric(
+    model: &NormalizedModel,
+    method_refs: &[DatasetRef],
+    study_binding: Option<&super::contracts::StudyBinding>,
+    source_bytes_len: usize,
+    normalized_owned_bytes: usize,
+    methods: &VerifiedMethods,
+    bounds: &Bounds,
+    local_amount: Option<f64>,
+) -> anyhow::Result<(NumericInput, Vec<CoverageGap>)> {
     let mut ports = BTreeMap::new();
     for i in &model.instances {
         let p = Port {
@@ -337,8 +388,8 @@ pub(super) fn compile_model(
         ports.insert(key(&p), p);
     }
     for e in &model.connections {
-        let supplier = exchange(&model, &e.supplier)?;
-        let consumer = exchange(&model, &e.consumer)?;
+        let supplier = exchange(model, &e.supplier)?;
+        let consumer = exchange(model, &e.consumer)?;
         ensure!(
             supplier.flow == consumer.flow
                 && supplier.unit_identity == consumer.unit_identity
@@ -348,7 +399,7 @@ pub(super) fn compile_model(
             "study_connection_identity_mismatch"
         );
         ensure!(
-            e.consumer.exchange_id != instance(&model, &e.consumer)?.reference_exchange_id,
+            e.consumer.exchange_id != instance(model, &e.consumer)?.reference_exchange_id,
             "study_consumed_reference_unsupported"
         );
         let s = signed_coefficient(direction(&supplier.direction), supplier.amount)?;
@@ -374,7 +425,7 @@ pub(super) fn compile_model(
     ensure!(ports.len() <= bounds.max_views, "study_view_limit");
     let views = ports
         .into_values()
-        .map(|p| view(&model, p))
+        .map(|p| view(model, p))
         .collect::<anyhow::Result<Vec<_>>>()?;
     let n = views.len();
     let mut axis = BTreeMap::new();
@@ -421,8 +472,7 @@ pub(super) fn compile_model(
         .context("study_dimension_overflow")?;
     ensure!(cells <= bounds.max_dense_cells, "study_matrix_memory_limit");
     ensure!(
-        bytes
-            .len()
+        source_bytes_len
             .saturating_mul(8)
             .saturating_add(normalized_owned_bytes)
             .saturating_add(cells.saturating_mul(64))
@@ -434,8 +484,8 @@ pub(super) fn compile_model(
     let mut c = vec![vec![0.0; m]; k];
     let mut y = vec![0.0; n];
     for (column, v) in views.iter().enumerate() {
-        let i = instance(&model, &v.port)?;
-        let pivot = exchange(&model, &v.port)?;
+        let i = instance(model, &v.port)?;
+        let pivot = exchange(model, &v.port)?;
         let shares = fractions(i, &v.port.exchange_id)?;
         for (e, share) in i.exchanges.iter().zip(shares) {
             if e.id == v.port.exchange_id {
@@ -477,7 +527,7 @@ pub(super) fn compile_model(
             }
         }
     }
-    let reference = view(&model, model.reference.clone())?;
+    let reference = view(model, model.reference.clone())?;
     let reference_index = views
         .iter()
         .position(|v| v.port == model.reference)
@@ -489,7 +539,7 @@ pub(super) fn compile_model(
             && y[reference_index] <= bounds.max_functional_unit_amount,
         "local_functional_amount"
     );
-    if let Some(binding) = &source.study_binding {
+    if let Some(binding) = study_binding {
         ensure!(
             !binding.study_revision_id.is_empty()
                 && binding.study_revision_content_hash.len() == 64,
@@ -515,7 +565,7 @@ pub(super) fn compile_model(
                     version: r.version.clone()
                 })
                 .collect::<Vec<_>>()
-                == source.method_refs
+                == method_refs
                 && binding
                     .definition
                     .method_refs
@@ -540,7 +590,7 @@ pub(super) fn compile_model(
                 // Historical Study replay preserves its coverage representation. Local Model
                 // calculation treats the verified method as sparse: undefined factors add no impact.
                 coverage.push(CoverageGap {
-                    method: source.method_refs[row].clone(),
+                    method: method_refs[row].clone(),
                     inventory_index: column,
                 });
             }
@@ -560,21 +610,8 @@ pub(super) fn compile_model(
         .filter(|v| **v != 0.0)
         .count();
     ensure!(nnz <= bounds.max_nonzeros, "study_nnz_limit");
-    let mut input = PreparedInput {
-        schema_version: INPUT_SCHEMA.into(),
-        profile_id: if local_amount.is_some() {
-            super::local::PROFILE.into()
-        } else {
-            PROFILE.into()
-        },
-        compiler_version: COMPILER.into(),
-        calculation_contract_ref: calc_ref(),
-        source_hash: sha256(bytes),
-        model_hash: String::new(),
-        input_hash: None,
-        study_binding: source.study_binding.clone(),
-        model,
-        numeric: NumericInput {
+    Ok((
+        NumericInput {
             views,
             inventory_axes,
             method_axes: methods.axes.clone(),
@@ -585,18 +622,7 @@ pub(super) fn compile_model(
             y,
         },
         coverage,
-        method_source_hash: methods.source_hash.clone(),
-        limits: bounds.clone(),
-    };
-    let (hash, input_hash) = identities(&input)?;
-    input.model_hash = hash;
-    input.input_hash = input_hash;
-    artifact_bytes(&input)?;
-    ensure!(
-        started.elapsed().as_millis() <= u128::from(bounds.max_elapsed_millis),
-        "study_compile_time_limit"
-    );
-    Ok(input)
+    ))
 }
 /// Evaluate amount*share/pivot without overflowing or erasing a finite intermediate.
 /// Final values below the smallest subnormal or above finite f64 are rejected.
@@ -670,14 +696,20 @@ pub fn execute(input: &PreparedInput) -> anyhow::Result<StudyResult> {
     execute_validated(input, started)
 }
 
-pub(super) fn execute_validated(
-    input: &PreparedInput,
-    started: Instant,
-) -> anyhow::Result<StudyResult> {
-    let n = &input.numeric;
-    let size = n.views.len();
-    let rows = n.inventory_axes.len();
-    let methods = n.method_axes.len();
+pub(super) struct SolvedNumeric {
+    pub(super) x: Vec<f64>,
+    pub(super) g: Vec<f64>,
+    pub(super) h: Vec<f64>,
+    pub(super) max_residual: f64,
+}
+
+pub(super) fn solve_numeric(
+    numeric: &NumericInput,
+    bounds: &Bounds,
+) -> anyhow::Result<SolvedNumeric> {
+    let size = numeric.views.len();
+    let rows = numeric.inventory_axes.len();
+    let methods = numeric.method_axes.len();
     let data = ModelSparseData {
         model_version: Uuid::new_v4(),
         process_count: i32::try_from(size)?,
@@ -685,16 +717,16 @@ pub(super) fn execute_validated(
         // an internal all-zero row only; no synthetic Flow enters the public axes/result.
         flow_count: i32::try_from(rows.max(1))?,
         impact_count: i32::try_from(methods)?,
-        technosphere_entries: triplets(&n.a)?,
-        biosphere_entries: triplets(&n.b)?,
-        characterization_factors: triplets(&n.c)?,
+        technosphere_entries: triplets(&numeric.a)?,
+        biosphere_entries: triplets(&numeric.b)?,
+        characterization_factors: triplets(&numeric.c)?,
     };
-    let service = SolverService::with_exact_zero_policy(input.limits.max_owned_bytes, 8.0);
+    let service = SolverService::with_exact_zero_policy(bounds.max_owned_bytes, 8.0);
     service.prepare(&data, NumericOptions::default())?;
     let result = service.solve_one(
         data.model_version,
         NumericOptions::default(),
-        &n.y,
+        &numeric.y,
         SolveOptions::default(),
     )?;
     let x = result.x.context("study_missing_x")?;
@@ -708,14 +740,36 @@ pub(super) fn execute_validated(
         x.iter().chain(&g).chain(&h).all(|v| v.is_finite()),
         "study_nonfinite_result"
     );
-    let scale = x.iter().chain(&n.y).fold(1.0_f64, |a, b| a.max(b.abs()));
+    let scale = x
+        .iter()
+        .chain(&numeric.y)
+        .fold(1.0_f64, |a, b| a.max(b.abs()));
     ensure!(x.iter().all(|v| *v >= 0.0), "study_negative_activity");
     let mut max_residual = 0.0_f64;
-    for (row, demand) in n.y.iter().enumerate() {
-        let residual = x[row] - n.a[row].iter().zip(&x).map(|(a, x)| a * x).sum::<f64>() - demand;
+    for (row, demand) in numeric.y.iter().enumerate() {
+        let residual = x[row]
+            - numeric.a[row]
+                .iter()
+                .zip(&x)
+                .map(|(a, x)| a * x)
+                .sum::<f64>()
+            - demand;
         max_residual = max_residual.max(residual.abs());
     }
     ensure!(max_residual <= 1e-12 * scale, "study_balance_residual");
+    Ok(SolvedNumeric {
+        x,
+        g,
+        h,
+        max_residual,
+    })
+}
+
+pub(super) fn execute_validated(
+    input: &PreparedInput,
+    started: Instant,
+) -> anyhow::Result<StudyResult> {
+    let solved = solve_numeric(&input.numeric, &input.limits)?;
     let elapsed_millis = u64::try_from(started.elapsed().as_millis())?;
     ensure!(
         elapsed_millis <= input.limits.max_elapsed_millis,
@@ -729,12 +783,12 @@ pub(super) fn execute_validated(
         model_hash: input.model_hash.clone(),
         input_hash: input.input_hash.clone(),
         prepared_artifact_sha256: sha256(&artifact_bytes(input)?),
-        x,
-        g,
-        h,
+        x: solved.x,
+        g: solved.g,
+        h: solved.h,
         coverage: input.coverage.clone(),
         quality_findings: input.model.quality_findings.clone(),
-        max_residual,
+        max_residual: solved.max_residual,
         elapsed_millis,
         business_pilot_qualified: false,
         complete_lcia_scores: input.coverage.is_empty(),

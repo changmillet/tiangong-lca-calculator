@@ -26,7 +26,7 @@ checkPaths:
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
 lastReviewedAt: 2026-12-30
-lastReviewedCommit: 53db67b3e5d3f574fb99e3dc875719ccc161b518
+lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
 lastReviewedNote: "Consolidated ci.yml into compile-once rust-verify on isolated local Linux pool with local PG16 and sccache, switched python-validator to uv, and replaced cargo install docpact with verified prebuilt 0.1.9."
 related:
   - AGENTS.md

@@ -20,8 +20,8 @@ checkPaths:
   - crates/solver-worker/src/queue.rs
   - crates/solver-worker/src/storage.rs
   - docs/agents/contracts/study-runtime-contract.md
-lastReviewedAt: 2026-11-12
-lastReviewedCommit: d9f41462de4b5d45b2731c19e200c6c523459661
+lastReviewedAt: 2026-12-30
+lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
 lastReviewedNote: "Worker #370: reconciled local Model compilation and native packaging with Main Study method/advanced runtime and Linux RSS exit fixes; retained both module families, hosted authorization boundaries and separate platform qualification."
 related:
   - study-compiler-contract.md

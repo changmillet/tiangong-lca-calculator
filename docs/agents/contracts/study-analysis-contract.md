@@ -19,9 +19,9 @@ checkPaths:
   - crates/solver-worker/src/study/runtime*.rs
   - crates/solver-worker/tests/fixtures/study-analysis/**
   - docs/agents/contracts/study-analysis*.schema.json
-lastReviewedAt: 2026-11-12
-lastReviewedCommit: d9f41462de4b5d45b2731c19e200c6c523459661
-lastReviewedNote: "Worker #370: retained Main advanced analysis contracts while merging local Model support; exact representable quantile expectations use bit assertions for strict Clippy without changing numerical or hosted semantics."
+lastReviewedAt: 2026-12-30
+lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
+lastReviewedNote: "Worker #456: widened study::analysis_advanced::rng visibility to pub(crate) for local_analysis.rs reuse without changing any hosted Study analysis schema, DRBG vector, or numerical behavior."
 related:
   - study-runtime-contract.md
   - study-compiler-contract.md
