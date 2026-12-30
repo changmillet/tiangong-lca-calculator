@@ -955,6 +955,8 @@ fn compute_sparse_lcia(
     for (row, axis) in methods.axes.iter().enumerate() {
         let mut factor_map: HashMap<(&str, &str, &str), f64> =
             HashMap::with_capacity(methods.factors[row].len());
+        let mut unique_id_dir: HashMap<(&str, &str), Option<f64>> =
+            HashMap::with_capacity(methods.factors[row].len());
         for f in &methods.factors[row] {
             ensure!(f.value.is_finite(), "library_nonfinite_lcia_factor");
             let key = (
@@ -966,6 +968,10 @@ fn compute_sparse_lcia(
                 factor_map.insert(key, f.value).is_none(),
                 "library_duplicate_lcia_factor"
             );
+            unique_id_dir
+                .entry((f.flow.id.as_str(), f.direction.as_str()))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(f.value));
         }
         let mut total = 0.0_f64;
         let mut characterized = 0usize;
@@ -974,12 +980,17 @@ fn compute_sparse_lcia(
             if amount == 0.0 {
                 continue;
             }
-            let key = (
+            let exact_key = (
                 flow.flow_id.as_str(),
                 flow.flow_version.as_str(),
                 flow.direction.as_str(),
             );
-            if let Some(&cf) = factor_map.get(&key) {
+            let cf = factor_map.get(&exact_key).copied().or_else(|| {
+                unique_id_dir
+                    .get(&(flow.flow_id.as_str(), flow.direction.as_str()))
+                    .and_then(|slot| *slot)
+            });
+            if let Some(cf) = cf {
                 total += cf * amount;
                 ensure!(total.is_finite(), "library_lcia_overflow");
                 characterized += 1;
@@ -1269,6 +1280,7 @@ fn load_tidas_flows(
 
 fn extract_dataset_number(ds: &Value) -> Option<String> {
     let info = &ds["processInformation"]["dataSetInformation"];
+    let trace_payload = &info["common:other"]["tidasimport:sourceTrace"]["payload"];
     for candidate in [
         &ds["@number"],
         &info["@number"],
@@ -1276,6 +1288,7 @@ fn extract_dataset_number(ds: &Value) -> Option<String> {
         &info["common:other"]["sourceDatasetNumber"],
         &info["common:other"]["tiangong:sourceDatasetNumber"],
         &info["common:other"]["datasetNumber"],
+        &trace_payload["sourceIdentifiers"]["datasetNumber"],
         &ds["common:other"]["@number"],
         &ds["common:other"]["sourceDatasetNumber"],
         &ds["common:other"]["tiangong:sourceDatasetNumber"],
@@ -1290,10 +1303,13 @@ fn extract_dataset_number(ds: &Value) -> Option<String> {
 
 fn extract_exchange_default_provider(ex: &Value) -> Option<(String, Option<String>)> {
     let other = &ex["common:other"];
+    let trace_payload = &other["tidasimport:sourceTrace"]["payload"];
     let raw = [
         &other["tiangong:defaultProvider"],
         &other["defaultProvider"],
         &ex["defaultProvider"],
+        &trace_payload["exchangeMetadata"]["providerRefId"],
+        &trace_payload["sourceTrace"]["sourceIdentifiers"]["providerProcessId"],
     ]
     .into_iter()
     .find(|v| !v.is_null())?;
@@ -1310,9 +1326,13 @@ fn extract_exchange_default_provider(ex: &Value) -> Option<(String, Option<Strin
 
 fn extract_exchange_provider_number(ex: &Value) -> Option<String> {
     let other = &ex["common:other"];
+    let trace_payload = &other["tidasimport:sourceTrace"]["payload"];
     for candidate in [
         &other["tiangong:sourceProviderDatasetNumber"],
         &other["sourceProviderDatasetNumber"],
+        &trace_payload["exchangeMetadata"]["sourceProviderDatasetNumber"],
+        &trace_payload["sourceTrace"]["sourceProviderDatasetNumber"],
+        &trace_payload["sourceTrace"]["sourceIdentifiers"]["providerDatasetNumber"],
         &ex["sourceProviderDatasetNumber"],
         &ex["@number"],
     ] {
@@ -1926,5 +1946,102 @@ mod tests {
             cutoffs: vec![],
             limits: local::LocalLimits::default(),
         }
+    }
+
+    #[test]
+    fn tidas_import_source_trace_providers_and_unique_lcia_version_fallback_work() {
+        let proc_val = json!({
+            "processInformation": {
+                "dataSetInformation": {
+                    "common:other": {
+                        "tidasimport:sourceTrace": {
+                            "payload": {
+                                "sourceIdentifiers": { "datasetNumber": "744754" }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(extract_dataset_number(&proc_val).as_deref(), Some("744754"));
+
+        let ex_val = json!({
+            "common:other": {
+                "tidasimport:sourceTrace": {
+                    "payload": {
+                        "exchangeMetadata": {
+                            "providerRefId": "648e3bb3-7b98-46f8-9da1-f45627c309ef",
+                            "sourceProviderDatasetNumber": "744754"
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            extract_exchange_default_provider(&ex_val),
+            Some(("648e3bb3-7b98-46f8-9da1-f45627c309ef".into(), None))
+        );
+        assert_eq!(
+            extract_exchange_provider_number(&ex_val).as_deref(),
+            Some("744754")
+        );
+
+        let flows = vec![
+            ElementaryFlowAxis {
+                index: 0,
+                flow_id: "co2-ef31".into(),
+                flow_version: "00.00.001".into(),
+                direction: "Output".into(),
+                unit: "kg".into(),
+                unit_identity: kg_unit_identity(),
+            },
+            ElementaryFlowAxis {
+                index: 1,
+                flow_id: "ambig-flow".into(),
+                flow_version: "00.00.001".into(),
+                direction: "Output".into(),
+                unit: "kg".into(),
+                unit_identity: kg_unit_identity(),
+            },
+        ];
+        let methods = VerifiedMethods {
+            axes: vec![MethodAxis {
+                id: "gwp100".into(),
+                version: "01.00.000".into(),
+                unit: "kg CO2-eq".into(),
+            }],
+            factors: vec![vec![
+                Factor {
+                    flow: DatasetRef {
+                        id: "co2-ef31".into(),
+                        version: "03.00.004".into(),
+                    },
+                    direction: "Output".into(),
+                    value: 1.0,
+                },
+                Factor {
+                    flow: DatasetRef {
+                        id: "ambig-flow".into(),
+                        version: "01.00.000".into(),
+                    },
+                    direction: "Output".into(),
+                    value: 2.0,
+                },
+                Factor {
+                    flow: DatasetRef {
+                        id: "ambig-flow".into(),
+                        version: "02.00.000".into(),
+                    },
+                    direction: "Output".into(),
+                    value: 3.0,
+                },
+            ]],
+            source_hash: "test".into(),
+        };
+        let (scores, unmatched_total) = compute_sparse_lcia(&flows, &[4.5, 1.0], &methods).unwrap();
+        assert_eq!(unmatched_total, 1);
+        assert_eq!(scores[0].characterized_flow_count, 1);
+        assert_eq!(scores[0].unmatched_flow_count, 1);
+        assert!((scores[0].value - 4.5).abs() < 1e-12);
     }
 }
