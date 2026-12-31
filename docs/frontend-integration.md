@@ -20,9 +20,9 @@ checkPaths:
   - docs/lca-api-contract.md
   - docs/edge-function-integration.md
   - docs/review-quality-diagnostic-contract.md
-lastReviewedAt: 2026-12-30
-lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
-lastReviewedNote: "Worker #447. Ordinary solve results remain available per indicator. Study analysis keeps its own frozen facts contract."
+lastReviewedAt: 2026-12-31
+lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
+lastReviewedNote: "Worker #460: Reviewed Frontend integration guide after hosted study_compile/runtime_child switched to VerifiedMethods::from_static_without_catalog; hosted solve/result and Study analysis contracts are unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

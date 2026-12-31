@@ -7,7 +7,9 @@ mod compile;
 pub mod contracts;
 mod identity;
 mod source;
-pub use compile::{VerifiedMethods, execute, prepare};
+pub use compile::{
+    VerifiedBundleCatalog, VerifiedCanonicalCatalog, VerifiedMethods, execute, prepare,
+};
 pub use identity::{artifact_bytes, decode_prepared, semantic_hash, sha256};
 #[cfg(test)]
 mod tests;

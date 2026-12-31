@@ -45,6 +45,12 @@ pub fn decode_prepared(
         "study_artifact_schema"
     );
     ensure!(
+        value.unmatched_factor_columns.is_empty()
+            && !value.canonical_catalog_verified
+            && value.canonical_catalog_columns.is_empty(),
+        "study_execution_contract"
+    );
+    ensure!(
         value.calculation_contract_ref.sha256 == crate::calculation_contract::fingerprint(),
         "study_calculation_contract_mismatch"
     );

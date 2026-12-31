@@ -18,9 +18,9 @@ checkPaths:
   - crates/solver-worker/tests/fixtures/study-method-assessment/**
   - scripts/*study_method*.py
   - docs/agents/contracts/study-method-*.schema.json
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 3cc1edbe6f7ffb9c21fa5560de6931a65c57d5b0
-lastReviewedNote: "Worker #416: updated source-bridge.json and pinned static bundle/nonregional defaults to lcia_static_cache 1.2.5 (tiangong-lca/data@5bf698d92, EF-3.1-Correction PR #3-#8) while keeping official JRC XML hashes distinct under reviewed_ef31_correction_pr3_to_pr8; schemas, historical Run coverage and professional qualification remain unchanged."
+lastReviewedAt: 2026-12-31
+lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
+lastReviewedNote: "Worker #460: Reviewed method-assessment contract after adding canonical_catalog_flows field initializer to VerifiedMethods helper; assessment predicates, schemas, and arithmetic are unchanged."
 related:
   - study-analysis-contract.md
   - study-compiler-contract.md

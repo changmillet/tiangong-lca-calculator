@@ -10,14 +10,15 @@ use super::{
 };
 use crate::{
     signed_flow::{SignedFlowDirection, normalize_reference_coefficient, signed_coefficient},
-    static_lcia_cache::{StaticLciaDirection, VerifiedStaticLciaBundle},
+    static_lcia_cache::{BundleCatalogState, StaticLciaDirection, VerifiedStaticLciaBundle},
     tidas_process_semantics::{TidasAllocationResolution, resolve_tidas_process_allocations},
 };
 use anyhow::{Context, ensure};
 use serde_json::json;
 use solver_core::{ModelSparseData, NumericOptions, SolveOptions, SolverService, SparseTriplet};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
+    sync::Arc,
     time::Instant,
 };
 use uuid::Uuid;
@@ -28,11 +29,97 @@ pub(super) struct Factor {
     pub(super) direction: String,
     pub(super) value: f64,
 }
+/// Verified complete canonical elementary flow catalog extracted from a complete
+/// `VerifiedStaticLciaBundle`, bound to the bundle's `study.method-source.v1` hash so it can be
+/// reused across local batch runs without re-allocating per item.
+#[derive(Debug, Clone)]
+pub struct VerifiedCanonicalCatalog {
+    source_hash: String,
+    bundle_proof_digest: [u8; 32],
+    flows: Arc<BTreeSet<(DatasetRef, String)>>,
+}
+
+impl VerifiedCanonicalCatalog {
+    /// Extract the complete canonical elementary flow catalog from a verified static LCIA bundle.
+    /// Returns `Ok(None)` when `bundle` only materialized an intentional method subset, and
+    /// returns an error when a previously verified complete bundle was modified after verification.
+    pub fn from_static(bundle: &VerifiedStaticLciaBundle) -> anyhow::Result<Option<Self>> {
+        let bundle_proof_digest = match bundle.catalog_state() {
+            BundleCatalogState::Complete(digest) => digest,
+            BundleCatalogState::Partial => return Ok(None),
+            BundleCatalogState::Tampered => anyhow::bail!("study_static_bundle_tampered"),
+        };
+        let source_hash = semantic_hash("study.method-source.v1", &bundle.source_evidence)?;
+        let mut seen = HashSet::new();
+        let mut flows = BTreeSet::new();
+        for method in &bundle.methods {
+            let Some(method_factors) = bundle.factors_by_method.get(&method.method_id) else {
+                return Ok(None);
+            };
+            for factor in method_factors {
+                if seen.insert((
+                    factor.flow_id,
+                    factor.direction,
+                    factor.flow_version.as_str(),
+                )) {
+                    flows.insert((
+                        DatasetRef {
+                            id: factor.flow_id.to_string(),
+                            version: factor.flow_version.clone(),
+                        },
+                        match factor.direction {
+                            StaticLciaDirection::Input => "Input",
+                            StaticLciaDirection::Output => "Output",
+                        }
+                        .into(),
+                    ));
+                }
+            }
+        }
+        Ok(Some(Self {
+            source_hash,
+            bundle_proof_digest,
+            flows: Arc::new(flows),
+        }))
+    }
+}
+
+/// Borrows an immutable `VerifiedStaticLciaBundle` together with its pre-verified
+/// `VerifiedCanonicalCatalog` for the lifetime of a batch or single preparation.
+/// Because Rust's borrow checker prevents mutating `bundle` while this handle is alive, the
+/// full-bundle cryptographic proof is verified once at construction and `select_methods`
+/// reuses it in `O(selected_methods)` time without re-hashing the full factor catalog per item.
+#[derive(Debug, Clone)]
+pub struct VerifiedBundleCatalog<'a> {
+    bundle: &'a VerifiedStaticLciaBundle,
+    catalog: VerifiedCanonicalCatalog,
+}
+
+impl<'a> VerifiedBundleCatalog<'a> {
+    pub fn from_static(bundle: &'a VerifiedStaticLciaBundle) -> anyhow::Result<Option<Self>> {
+        Ok(VerifiedCanonicalCatalog::from_static(bundle)?.map(|catalog| Self { bundle, catalog }))
+    }
+
+    pub fn select_methods(&self, refs: &[DatasetRef]) -> anyhow::Result<VerifiedMethods> {
+        VerifiedMethods::build_from_static_with_verified_catalog(
+            self.bundle,
+            refs,
+            Some(&self.catalog),
+        )
+    }
+}
+
 /// Constructed from the existing verified pinned bundle; arbitrary request factors are never used.
+#[derive(Debug, Clone)]
 pub struct VerifiedMethods {
     pub(super) axes: Vec<MethodAxis>,
     pub(super) factors: Vec<Vec<Factor>>,
     pub(super) source_hash: String,
+    /// Verified complete canonical elementary flow identities `(DatasetRef, direction)` across
+    /// all methods in the static LCIA bundle. `None` when the bundle only loaded a method subset
+    /// or was constructed without a complete static catalog (fail-closed: local
+    /// `StudyResult.methodMappingEvidence` omits canonical-vs-foreign decomposition).
+    pub(super) canonical_catalog_flows: Option<Arc<BTreeSet<(DatasetRef, String)>>>,
 }
 impl VerifiedMethods {
     /// Recover exact selected factors/known-zero coverage from a verified immutable input.
@@ -72,15 +159,75 @@ impl VerifiedMethods {
             !refs.is_empty() && refs.len() <= input.limits.max_methods,
             "study_method_limit"
         );
+        let canonical_catalog_flows = input.canonical_catalog_verified.then(|| {
+            Arc::new(
+                input
+                    .canonical_catalog_columns
+                    .iter()
+                    .filter_map(|&col| input.numeric.inventory_axes.get(col))
+                    .map(|inv| (inv.flow.clone(), inv.direction.clone()))
+                    .collect(),
+            )
+        });
         Ok(Self {
             axes,
             factors,
             source_hash: input.method_source_hash.clone(),
+            canonical_catalog_flows,
         })
     }
     pub fn from_static(
         bundle: &VerifiedStaticLciaBundle,
         refs: &[DatasetRef],
+    ) -> anyhow::Result<Self> {
+        if let Some(verified) = VerifiedBundleCatalog::from_static(bundle)? {
+            verified.select_methods(refs)
+        } else {
+            Self::from_static_without_catalog(bundle, refs)
+        }
+    }
+    /// Construct verified selected methods without building the full canonical elementary flow
+    /// catalog (used by hosted compilers and local subcommands that do not emit local
+    /// canonical-vs-foreign `methodMappingEvidence`).
+    pub fn from_static_without_catalog(
+        bundle: &VerifiedStaticLciaBundle,
+        refs: &[DatasetRef],
+    ) -> anyhow::Result<Self> {
+        ensure!(
+            !matches!(bundle.catalog_state(), BundleCatalogState::Tampered),
+            "study_static_bundle_tampered"
+        );
+        Self::build_from_static_with_verified_catalog(bundle, refs, None)
+    }
+    /// Construct verified selected methods sharing a pre-extracted `VerifiedCanonicalCatalog`
+    /// verified against the same static LCIA bundle `source_hash` and proof digest.
+    pub fn from_static_with_catalog(
+        bundle: &VerifiedStaticLciaBundle,
+        refs: &[DatasetRef],
+        catalog: Option<&VerifiedCanonicalCatalog>,
+    ) -> anyhow::Result<Self> {
+        let state = bundle.catalog_state();
+        ensure!(
+            !matches!(state, BundleCatalogState::Tampered),
+            "study_static_bundle_tampered"
+        );
+        if let Some(verified) = catalog {
+            let source_hash = semantic_hash("study.method-source.v1", &bundle.source_evidence)?;
+            let BundleCatalogState::Complete(bundle_proof_digest) = state else {
+                anyhow::bail!("study_canonical_catalog_incomplete_bundle");
+            };
+            ensure!(
+                verified.source_hash == source_hash
+                    && verified.bundle_proof_digest == bundle_proof_digest,
+                "study_canonical_catalog_source_mismatch"
+            );
+        }
+        Self::build_from_static_with_verified_catalog(bundle, refs, catalog)
+    }
+    fn build_from_static_with_verified_catalog(
+        bundle: &VerifiedStaticLciaBundle,
+        refs: &[DatasetRef],
+        catalog: Option<&VerifiedCanonicalCatalog>,
     ) -> anyhow::Result<Self> {
         ensure!(
             !refs.is_empty() && refs.len() <= Bounds::default().max_methods,
@@ -120,10 +267,13 @@ impl VerifiedMethods {
                     .collect(),
             );
         }
+        let source_hash = semantic_hash("study.method-source.v1", &bundle.source_evidence)?;
+        let canonical_catalog_flows = catalog.map(|verified| Arc::clone(&verified.flows));
         Ok(Self {
             axes,
             factors,
-            source_hash: semantic_hash("study.method-source.v1", &bundle.source_evidence)?,
+            source_hash,
+            canonical_catalog_flows,
         })
     }
 }
@@ -240,14 +390,32 @@ fn calc_ref() -> CalculationRef {
         sha256: crate::calculation_contract::fingerprint().into(),
     }
 }
-fn identities(input: &PreparedInput) -> anyhow::Result<(String, Option<String>)> {
+pub(super) fn identities(input: &PreparedInput) -> anyhow::Result<(String, Option<String>)> {
     let mut payload = json!({"profileId":input.profile_id,"compilerVersion":input.compiler_version,"calculationContractRef":input.calculation_contract_ref,"model":input.model,"numeric":input.numeric,"coverage":input.coverage,"methodSourceHash":input.method_source_hash});
     if !input.unmatched_factor_columns.is_empty() {
         payload["unmatchedFactorColumns"] = json!(input.unmatched_factor_columns);
     }
+    if input.canonical_catalog_verified {
+        payload["canonicalCatalogVerified"] = json!(true);
+    }
+    if !input.canonical_catalog_columns.is_empty() {
+        payload["canonicalCatalogColumns"] = json!(input.canonical_catalog_columns);
+    }
     let model = semantic_hash("study.model.v1", &payload)?;
     let hash=input.study_binding.as_ref().map(|b|semantic_hash("study.input.v1",&json!({"studyBinding":b,"modelHash":model,"profileId":input.profile_id,"compilerVersion":input.compiler_version,"calculationContractRef":input.calculation_contract_ref}))).transpose()?;
     Ok((model, hash))
+}
+pub(super) fn catalog_attestation(input: &PreparedInput) -> anyhow::Result<String> {
+    semantic_hash(
+        "study.canonical-catalog-attestation.v1",
+        &json!({
+            "profileId": input.profile_id,
+            "modelHash": input.model_hash,
+            "methodSourceHash": input.method_source_hash,
+            "canonicalCatalogVerified": input.canonical_catalog_verified,
+            "canonicalCatalogColumns": input.canonical_catalog_columns,
+        }),
+    )
 }
 pub(super) fn verify_identities(input: &PreparedInput) -> anyhow::Result<()> {
     let (model, hash) = identities(input)?;
@@ -326,7 +494,7 @@ pub(super) fn compile_model(
     local_amount: Option<f64>,
     started: Instant,
 ) -> anyhow::Result<PreparedInput> {
-    let (numeric, coverage, unmatched_factor_columns) = compile_numeric(
+    let compiled = compile_numeric(
         &model,
         &source.method_refs,
         source.study_binding.as_ref(),
@@ -350,21 +518,35 @@ pub(super) fn compile_model(
         input_hash: None,
         study_binding: source.study_binding.clone(),
         model,
-        numeric,
-        coverage,
-        unmatched_factor_columns,
+        numeric: compiled.numeric,
+        coverage: compiled.coverage,
+        unmatched_factor_columns: compiled.unmatched_factor_columns,
+        canonical_catalog_verified: compiled.canonical_catalog_verified,
+        canonical_catalog_columns: compiled.canonical_catalog_columns,
         method_source_hash: methods.source_hash.clone(),
         limits: bounds.clone(),
+        canonical_catalog_attestation: None,
     };
     let (hash, input_hash) = identities(&input)?;
     input.model_hash = hash;
     input.input_hash = input_hash;
+    if local_amount.is_some() {
+        input.canonical_catalog_attestation = Some(catalog_attestation(&input)?);
+    }
     artifact_bytes(&input)?;
     ensure!(
         started.elapsed().as_millis() <= u128::from(bounds.max_elapsed_millis),
         "study_compile_time_limit"
     );
     Ok(input)
+}
+
+pub(super) struct CompiledNumericOutput {
+    pub(super) numeric: NumericInput,
+    pub(super) coverage: Vec<CoverageGap>,
+    pub(super) unmatched_factor_columns: Vec<Vec<usize>>,
+    pub(super) canonical_catalog_verified: bool,
+    pub(super) canonical_catalog_columns: Vec<usize>,
 }
 
 #[allow(
@@ -381,7 +563,7 @@ pub(super) fn compile_numeric(
     methods: &VerifiedMethods,
     bounds: &Bounds,
     local_amount: Option<f64>,
-) -> anyhow::Result<(NumericInput, Vec<CoverageGap>, Vec<Vec<usize>>)> {
+) -> anyhow::Result<CompiledNumericOutput> {
     let mut ports = BTreeMap::new();
     for i in &model.instances {
         let p = Port {
@@ -609,6 +791,22 @@ pub(super) fn compile_numeric(
     if unmatched_factor_columns.iter().all(Vec::is_empty) {
         unmatched_factor_columns.clear();
     }
+    let (canonical_catalog_verified, canonical_catalog_columns) = if let (Some(_), Some(catalog)) =
+        (local_amount, methods.canonical_catalog_flows.as_ref())
+    {
+        let columns = inventory_axes
+            .iter()
+            .enumerate()
+            .filter_map(|(column, axis)| {
+                catalog
+                    .contains(&(axis.flow.clone(), axis.direction.clone()))
+                    .then_some(column)
+            })
+            .collect();
+        (true, columns)
+    } else {
+        (false, Vec::new())
+    };
     for value in a.iter_mut().chain(&mut b).chain(&mut c).flatten() {
         ensure!(value.is_finite(), "study_aggregate_overflow");
         if *value == 0.0 {
@@ -623,8 +821,8 @@ pub(super) fn compile_numeric(
         .filter(|v| **v != 0.0)
         .count();
     ensure!(nnz <= bounds.max_nonzeros, "study_nnz_limit");
-    Ok((
-        NumericInput {
+    Ok(CompiledNumericOutput {
+        numeric: NumericInput {
             views,
             inventory_axes,
             method_axes: methods.axes.clone(),
@@ -636,7 +834,9 @@ pub(super) fn compile_numeric(
         },
         coverage,
         unmatched_factor_columns,
-    ))
+        canonical_catalog_verified,
+        canonical_catalog_columns,
+    })
 }
 /// Evaluate amount*share/pivot without overflowing or erasing a finite intermediate.
 /// Final values below the smallest subnormal or above finite f64 are rejected.
@@ -793,31 +993,60 @@ fn build_method_mapping_evidence(input: &PreparedInput, g: &[f64]) -> Vec<Method
             let mut explicit_zero_flow_count = 0usize;
             let mut unmatched_flow_count = 0usize;
             let mut unmatched_flows = Vec::new();
+            let mut not_applicable_canonical_flow_count = 0usize;
+            let mut unmapped_foreign_flow_count = 0usize;
+            let mut unmapped_foreign_flows = Vec::new();
             for (col, inv) in n.inventory_axes.iter().enumerate() {
                 let amount = g[col];
                 if amount == 0.0 {
                     continue;
                 }
                 if unmatched_cols.binary_search(&col).is_ok() {
-                    unmatched_flow_count += 1;
-                    unmatched_flows.push(UnmatchedElementaryFlow {
+                    let entry = UnmatchedElementaryFlow {
                         flow_id: inv.flow.id.clone(),
                         flow_version: inv.flow.version.clone(),
                         direction: inv.direction.clone(),
                         amount,
-                    });
+                    };
+                    unmatched_flow_count += 1;
+                    if input.canonical_catalog_verified {
+                        if input.canonical_catalog_columns.binary_search(&col).is_ok() {
+                            not_applicable_canonical_flow_count += 1;
+                        } else {
+                            unmapped_foreign_flow_count += 1;
+                            unmapped_foreign_flows.push(entry.clone());
+                        }
+                    }
+                    unmatched_flows.push(entry);
                 } else if n.c[row][col] == 0.0 {
                     explicit_zero_flow_count += 1;
                 } else {
                     characterized_flow_count += 1;
                 }
             }
-            unmatched_flows.sort_by(|a, b| {
-                a.flow_id
-                    .cmp(&b.flow_id)
-                    .then_with(|| a.flow_version.cmp(&b.flow_version))
-                    .then_with(|| a.direction.cmp(&b.direction))
-            });
+            let sort_unmatched = |list: &mut Vec<UnmatchedElementaryFlow>| {
+                list.sort_by(|a, b| {
+                    a.flow_id
+                        .cmp(&b.flow_id)
+                        .then_with(|| a.flow_version.cmp(&b.flow_version))
+                        .then_with(|| a.direction.cmp(&b.direction))
+                });
+            };
+            sort_unmatched(&mut unmatched_flows);
+            let (
+                not_applicable_canonical_flow_count,
+                unmapped_foreign_flow_count,
+                unmapped_foreign_flows,
+            ) = if input.canonical_catalog_verified {
+                sort_unmatched(&mut unmapped_foreign_flows);
+                (
+                    Some(not_applicable_canonical_flow_count),
+                    Some(unmapped_foreign_flow_count),
+                    Some(unmapped_foreign_flows),
+                )
+            } else {
+                (None, None, None)
+            };
             MethodMappingEvidence {
                 method_id: axis.id.clone(),
                 method_version: axis.version.clone(),
@@ -825,6 +1054,9 @@ fn build_method_mapping_evidence(input: &PreparedInput, g: &[f64]) -> Vec<Method
                 explicit_zero_flow_count,
                 unmatched_flow_count,
                 unmatched_flows,
+                not_applicable_canonical_flow_count,
+                unmapped_foreign_flow_count,
+                unmapped_foreign_flows,
             }
         })
         .collect()
@@ -897,8 +1129,25 @@ pub(super) fn validate_execution_profile(
         "study_execution_dimensions"
     );
     ensure!(
-        profile == super::local::PROFILE || input.unmatched_factor_columns.is_empty(),
+        profile == super::local::PROFILE
+            || (input.unmatched_factor_columns.is_empty()
+                && !input.canonical_catalog_verified
+                && input.canonical_catalog_columns.is_empty()),
         "study_execution_contract"
+    );
+    ensure!(
+        input.canonical_catalog_verified || input.canonical_catalog_columns.is_empty(),
+        "study_execution_contract"
+    );
+    ensure!(
+        n.a.len() == size
+            && n.a.iter().all(|r| r.len() == size)
+            && n.b.len() == rows
+            && n.b.iter().all(|r| r.len() == size)
+            && n.c.len() == methods
+            && n.c.iter().all(|r| r.len() == rows)
+            && n.y.len() == size,
+        "study_matrix_dimensions"
     );
     if !input.unmatched_factor_columns.is_empty() {
         ensure!(
@@ -913,16 +1162,7 @@ pub(super) fn validate_execution_profile(
             );
         }
     }
-    ensure!(
-        n.a.len() == size
-            && n.a.iter().all(|r| r.len() == size)
-            && n.b.len() == rows
-            && n.b.iter().all(|r| r.len() == size)
-            && n.c.len() == methods
-            && n.c.iter().all(|r| r.len() == rows)
-            && n.y.len() == size,
-        "study_matrix_dimensions"
-    );
+    validate_local_catalog_columns(input, rows, methods)?;
     let cells = size
         .checked_mul(size)
         .and_then(|v| rows.checked_mul(size).and_then(|b| v.checked_add(b)))
@@ -948,5 +1188,136 @@ pub(super) fn validate_execution_profile(
             .all(|v| v.is_finite() && *v >= 0.0 && *v <= input.limits.max_functional_unit_amount),
         "study_invalid_demand"
     );
+    Ok(())
+}
+
+fn validate_local_catalog_columns(
+    input: &PreparedInput,
+    rows: usize,
+    methods: usize,
+) -> anyhow::Result<()> {
+    let mut seen_inventory = BTreeSet::new();
+    for axis in &input.numeric.inventory_axes {
+        ensure!(
+            seen_inventory.insert((
+                axis.flow.id.as_str(),
+                axis.flow.version.as_str(),
+                axis.direction.as_str(),
+            )),
+            "study_duplicate_inventory_axis"
+        );
+    }
+    if !input.canonical_catalog_columns.is_empty() {
+        ensure!(
+            input
+                .canonical_catalog_columns
+                .windows(2)
+                .all(|w| w[0] < w[1])
+                && input
+                    .canonical_catalog_columns
+                    .iter()
+                    .all(|&col| col < rows),
+            "study_matrix_dimensions"
+        );
+    }
+    if input.canonical_catalog_verified {
+        for row in 0..methods {
+            let unmatched_cols = input
+                .unmatched_factor_columns
+                .get(row)
+                .map_or(&[][..], Vec::as_slice);
+            for col in 0..rows {
+                if unmatched_cols.binary_search(&col).is_err() {
+                    ensure!(
+                        input.canonical_catalog_columns.binary_search(&col).is_ok(),
+                        "study_execution_contract"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_canonical_catalog_provenance(
+    input: &PreparedInput,
+    trusted_methods: Option<&VerifiedMethods>,
+) -> anyhow::Result<()> {
+    let Some(methods) = trusted_methods else {
+        let expected = catalog_attestation(input)?;
+        ensure!(
+            input.canonical_catalog_attestation.as_deref() == Some(expected.as_str()),
+            "study_canonical_catalog_unattested"
+        );
+        return Ok(());
+    };
+    ensure!(
+        input.method_source_hash == methods.source_hash,
+        "study_canonical_catalog_source_mismatch"
+    );
+    ensure!(
+        input.numeric.method_axes == methods.axes
+            && methods.factors.len() == input.numeric.method_axes.len(),
+        "study_replay_methods_mismatch"
+    );
+    let rows = input.numeric.inventory_axes.len();
+    let mut expected_unmatched = vec![Vec::new(); methods.factors.len()];
+    for (row, factors) in methods.factors.iter().enumerate() {
+        for (col, axis) in input.numeric.inventory_axes.iter().enumerate() {
+            let matches: Vec<&Factor> = factors
+                .iter()
+                .filter(|f| f.flow == axis.flow && f.direction == axis.direction)
+                .collect();
+            ensure!(matches.len() <= 1, "study_factor_selection_not_unique");
+            let expected_value = if let Some(factor) = matches.first() {
+                ensure!(factor.value.is_finite(), "study_nonfinite_factor");
+                if factor.value == 0.0 {
+                    0.0
+                } else {
+                    factor.value
+                }
+            } else {
+                expected_unmatched[row].push(col);
+                0.0
+            };
+            ensure!(
+                col < rows && input.numeric.c[row][col].to_bits() == expected_value.to_bits(),
+                "study_replay_factors_mismatch"
+            );
+        }
+    }
+    if expected_unmatched.iter().all(Vec::is_empty) {
+        expected_unmatched.clear();
+    }
+    ensure!(
+        expected_unmatched == input.unmatched_factor_columns,
+        "study_replay_unmatched_mismatch"
+    );
+    if let Some(catalog) = methods.canonical_catalog_flows.as_ref() {
+        ensure!(
+            input.canonical_catalog_verified,
+            "study_canonical_catalog_downgraded"
+        );
+        let expected: Vec<usize> = input
+            .numeric
+            .inventory_axes
+            .iter()
+            .enumerate()
+            .filter_map(|(col, axis)| {
+                catalog
+                    .contains(&(axis.flow.clone(), axis.direction.clone()))
+                    .then_some(col)
+            })
+            .collect();
+        ensure!(
+            expected == input.canonical_catalog_columns,
+            "study_canonical_catalog_mismatch"
+        );
+    } else {
+        ensure!(
+            !input.canonical_catalog_verified && input.canonical_catalog_columns.is_empty(),
+            "study_canonical_catalog_unverified"
+        );
+    }
     Ok(())
 }

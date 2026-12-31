@@ -20,9 +20,9 @@ checkPaths:
   - crates/solver-worker/src/queue.rs
   - crates/solver-worker/src/storage.rs
   - docs/agents/contracts/study-runtime-contract.md
-lastReviewedAt: 2026-12-30
-lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
-lastReviewedNote: "Worker #370: reconciled local Model compilation and native packaging with Main Study method/advanced runtime and Linux RSS exit fixes; retained both module families, hosted authorization boundaries and separate platform qualification."
+lastReviewedAt: 2026-12-31
+lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
+lastReviewedNote: "Worker #460: Reviewed Study owned runtime contract after switching hosted study_compile and runtime_child callers to VerifiedMethods::from_static_without_catalog; hosted payloads, authorization boundaries, artifact schemas, and hashes are unchanged."
 related:
   - study-compiler-contract.md
   - ../../lca-api-contract.md

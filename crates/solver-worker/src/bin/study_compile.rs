@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
         &request,
     )
     .await?;
-    let methods = VerifiedMethods::from_static(&bundle, &source.method_refs)?;
+    let methods = VerifiedMethods::from_static_without_catalog(&bundle, &source.method_refs)?;
     let prepared = prepare(&bytes, &methods, &bounds)?;
     let result = execute(&prepared)?;
     std::fs::write(args.output, artifact_bytes(&prepared)?)?;

@@ -25,9 +25,9 @@ checkPaths:
   - docs/edge-function-integration.md
   - docs/frontend-integration.md
   - docs/agents/contracts/scope-closure-memory-and-result-contract.md
-lastReviewedAt: 2026-12-30
-lastReviewedCommit: 4c8d14c705f1208a93d4cd8fbb4a12475d27d34e
-lastReviewedNote: "Consolidated ci.yml into compile-once rust-verify on isolated local Linux pool with local PG16 and sccache, switched python-validator to uv, and replaced cargo install docpact with verified prebuilt 0.1.9."
+lastReviewedAt: 2026-12-31
+lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
+lastReviewedNote: "Worker #460: Reviewed shared API contract; additive local StudyResult methodMappingEvidence canonical-vs-foreign decomposition does not change hosted API schemas, hashes, or jobs."
 related:
   - AGENTS.md
   - .docpact/config.yaml

@@ -127,10 +127,196 @@ pub enum StaticLciaDirection {
 }
 
 #[derive(Debug, Clone)]
+struct VerifiedCatalogProof {
+    method_factor_counts: BTreeMap<Uuid, u64>,
+    digest: [u8; 32],
+}
+
+fn update_len_prefixed(hasher: &mut sha2::Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+}
+
+fn compute_catalog_proof_digest(
+    source_evidence: &LcaMethodFactorSourceSnapshot,
+    methods: &[StaticLciaMethod],
+    factors_by_method: &BTreeMap<Uuid, Vec<StaticLciaFactor>>,
+) -> Option<[u8; 32]> {
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(b"static_lcia_bundle.catalog_proof.v1\0");
+    update_len_prefixed(&mut hasher, source_evidence.schema_version.as_bytes());
+    update_len_prefixed(&mut hasher, source_evidence.source_kind.as_bytes());
+    update_len_prefixed(&mut hasher, source_evidence.bundle_manifest_path.as_bytes());
+    update_len_prefixed(
+        &mut hasher,
+        source_evidence.bundle_manifest_sha256.as_bytes(),
+    );
+    update_len_prefixed(&mut hasher, source_evidence.bundle_version.as_bytes());
+    update_len_prefixed(
+        &mut hasher,
+        source_evidence.source_snapshot_sha256.as_bytes(),
+    );
+    update_len_prefixed(
+        &mut hasher,
+        source_evidence.method_manifest_sha256.as_bytes(),
+    );
+    update_len_prefixed(
+        &mut hasher,
+        source_evidence.factor_manifest_sha256.as_bytes(),
+    );
+    update_len_prefixed(
+        &mut hasher,
+        source_evidence.method_identity_manifest_sha256.as_bytes(),
+    );
+    hasher.update(source_evidence.method_count.to_le_bytes());
+
+    hasher.update((methods.len() as u64).to_le_bytes());
+    for method in methods {
+        let factors = factors_by_method.get(&method.method_id)?;
+        hasher.update(method.method_id.as_bytes());
+        update_len_prefixed(&mut hasher, method.method_version.as_bytes());
+        hasher.update(method.artifact_locator_id.as_bytes());
+        update_len_prefixed(&mut hasher, method.artifact_filename.as_bytes());
+        update_len_prefixed(&mut hasher, method.name.as_bytes());
+        update_len_prefixed(&mut hasher, method.unit.as_bytes());
+        hasher.update((factors.len() as u64).to_le_bytes());
+        for factor in factors {
+            hasher.update(factor.flow_id.as_bytes());
+            update_len_prefixed(&mut hasher, factor.flow_version.as_bytes());
+            hasher.update([match factor.direction {
+                StaticLciaDirection::Input => 0,
+                StaticLciaDirection::Output => 1,
+            }]);
+            hasher.update(factor.value.to_bits().to_le_bytes());
+        }
+    }
+    Some(hasher.finalize().into())
+}
+
+fn build_verified_catalog_proof(
+    source_evidence: &LcaMethodFactorSourceSnapshot,
+    methods: &[StaticLciaMethod],
+    factors_by_method: &BTreeMap<Uuid, Vec<StaticLciaFactor>>,
+    expected_counts: BTreeMap<Uuid, u64>,
+) -> Option<VerifiedCatalogProof> {
+    if methods.is_empty()
+        || u64::try_from(methods.len()).ok() != Some(source_evidence.method_count)
+        || factors_by_method.len() != methods.len()
+        || expected_counts.len() != methods.len()
+    {
+        return None;
+    }
+    for method in methods {
+        let expected = expected_counts.get(&method.method_id)?;
+        let actual = u64::try_from(factors_by_method.get(&method.method_id)?.len()).ok()?;
+        if actual != *expected {
+            return None;
+        }
+    }
+    let digest = compute_catalog_proof_digest(source_evidence, methods, factors_by_method)?;
+    Some(VerifiedCatalogProof {
+        method_factor_counts: expected_counts,
+        digest,
+    })
+}
+
+#[derive(Debug, Clone)]
 pub struct VerifiedStaticLciaBundle {
     pub source_evidence: LcaMethodFactorSourceSnapshot,
     pub methods: Vec<StaticLciaMethod>,
     pub factors_by_method: BTreeMap<Uuid, Vec<StaticLciaFactor>>,
+    verified_catalog_proof: Option<VerifiedCatalogProof>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BundleCatalogState {
+    Complete([u8; 32]),
+    Partial,
+    Tampered,
+}
+
+impl VerifiedStaticLciaBundle {
+    /// Classifies the bundle's catalog verification state:
+    /// - `Complete(digest)`: constructed from a full manifest load and unmodified since verification.
+    /// - `Partial`: intentionally constructed with a method subset (no complete-catalog proof).
+    /// - `Tampered`: previously verified as complete, then modified after verification.
+    #[must_use]
+    pub(crate) fn catalog_state(&self) -> BundleCatalogState {
+        let Some(proof) = self.verified_catalog_proof.as_ref() else {
+            return BundleCatalogState::Partial;
+        };
+        if self.methods.is_empty()
+            || u64::try_from(self.methods.len()).ok() != Some(self.source_evidence.method_count)
+            || self.factors_by_method.len() != self.methods.len()
+            || proof.method_factor_counts.len() != self.methods.len()
+        {
+            return BundleCatalogState::Tampered;
+        }
+        for method in &self.methods {
+            let Some(expected) = proof.method_factor_counts.get(&method.method_id) else {
+                return BundleCatalogState::Tampered;
+            };
+            let Some(actual) = self
+                .factors_by_method
+                .get(&method.method_id)
+                .and_then(|factors| u64::try_from(factors.len()).ok())
+            else {
+                return BundleCatalogState::Tampered;
+            };
+            if actual != *expected {
+                return BundleCatalogState::Tampered;
+            }
+        }
+        match compute_catalog_proof_digest(
+            &self.source_evidence,
+            &self.methods,
+            &self.factors_by_method,
+        ) {
+            Some(digest) if digest == proof.digest => BundleCatalogState::Complete(digest),
+            _ => BundleCatalogState::Tampered,
+        }
+    }
+
+    /// Returns `true` iff every method declared in the verified static bundle manifest has its
+    /// complete, unmodified factors materialized in `factors_by_method`.
+    #[must_use]
+    pub fn has_complete_method_catalog(&self) -> bool {
+        matches!(self.catalog_state(), BundleCatalogState::Complete(_))
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn from_test_parts(
+        source_evidence: LcaMethodFactorSourceSnapshot,
+        methods: Vec<StaticLciaMethod>,
+        factors_by_method: BTreeMap<Uuid, Vec<StaticLciaFactor>>,
+        complete_catalog: bool,
+    ) -> Self {
+        let verified_catalog_proof = if complete_catalog {
+            let expected_counts = methods
+                .iter()
+                .filter_map(|method| {
+                    let count =
+                        u64::try_from(factors_by_method.get(&method.method_id)?.len()).ok()?;
+                    Some((method.method_id, count))
+                })
+                .collect::<BTreeMap<_, _>>();
+            build_verified_catalog_proof(
+                &source_evidence,
+                &methods,
+                &factors_by_method,
+                expected_counts,
+            )
+        } else {
+            None
+        };
+        Self {
+            source_evidence,
+            methods,
+            factors_by_method,
+            verified_catalog_proof,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -540,10 +726,26 @@ pub fn load_verified_static_lcia_methods_dir(
         }
     }
     methods.sort_by_key(|method| (method.method_id, method.method_version.clone()));
+    let verified_catalog_proof = if needed_methods.len() == manifest.methods.len() {
+        let expected_counts = manifest
+            .methods
+            .iter()
+            .map(|entry| (entry.method_id, entry.factor_entry_count))
+            .collect::<BTreeMap<_, _>>();
+        build_verified_catalog_proof(
+            &source_evidence,
+            &methods,
+            &factors_by_method,
+            expected_counts,
+        )
+    } else {
+        None
+    };
     Ok(VerifiedStaticLciaBundle {
         source_evidence,
         methods,
         factors_by_method,
+        verified_catalog_proof,
     })
 }
 
@@ -743,10 +945,22 @@ fn verify_static_lcia_bundle_inner(
     }
 
     methods.sort_by_key(|method| (method.method_id, method.method_version.clone()));
+    let expected_counts = manifest
+        .methods
+        .iter()
+        .map(|entry| (entry.method_id, entry.factor_entry_count))
+        .collect::<BTreeMap<_, _>>();
+    let verified_catalog_proof = build_verified_catalog_proof(
+        &source_evidence,
+        &methods,
+        &factors_by_method,
+        expected_counts,
+    );
     Ok(VerifiedStaticLciaBundle {
         source_evidence,
         methods,
         factors_by_method,
+        verified_catalog_proof,
     })
 }
 

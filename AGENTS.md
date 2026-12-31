@@ -44,9 +44,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-30
-lastReviewedCommit: 4c8d14c705f1208a93d4cd8fbb4a12475d27d34e
-lastReviewedNote: "Consolidated ci.yml into compile-once rust-verify on isolated local Linux pool with local PG16 and sccache, switched python-validator to uv, and replaced cargo install docpact with verified prebuilt 0.1.9."
+lastReviewedAt: 2026-12-31
+lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
+lastReviewedNote: "Worker #460: Reviewed repo contract for additive local StudyResult methodMappingEvidence canonical-vs-foreign elementary flow decomposition; repo boundaries and hosted contracts are unchanged."
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md

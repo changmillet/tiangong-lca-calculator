@@ -59,6 +59,7 @@ fn methods() -> VerifiedMethods {
             value: 2.0,
         }]],
         source_hash: "synthetic-methods".into(),
+        canonical_catalog_flows: None,
     }
 }
 fn input(mut processes: Vec<Document>, model: Document, flows: &[&str]) -> SourceInput {
