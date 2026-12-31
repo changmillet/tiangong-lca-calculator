@@ -24,9 +24,9 @@ checkPaths:
   - crates/solver-worker/src/bin/review_quality_diagnostic_runner.rs
   - crates/**
   - supabase/migrations/**
-lastReviewedAt: 2026-12-30
-lastReviewedCommit: 5e4ed66a2d77c51b646fdf9bccd7e2103f585979
-lastReviewedNote: "Worker #447. Edge binds the scope and method source for v2 builds and solves. Legacy extra fields are optional."
+lastReviewedAt: 2026-12-31
+lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
+lastReviewedNote: "Worker #460: Reviewed Edge Function integration contract after hosted study_compile/runtime_child switched to VerifiedMethods::from_static_without_catalog; Edge enqueue/polling/result contracts and hosted hashes are unchanged."
 related:
   - AGENTS.md
   - .docpact/config.yaml

@@ -188,14 +188,15 @@ impl TrustedMethods {
                 value: 1.0,
             }]],
             source_hash: semantic_hash("study.method-source.v1", &snapshot)?,
-            canonical_catalog_flows: BTreeSet::new(),
+            canonical_catalog_flows: None,
         };
         Ok(Self {
-            bundle: VerifiedStaticLciaBundle {
-                source_evidence: snapshot,
-                methods: vec![],
-                factors_by_method: BTreeMap::new(),
-            },
+            bundle: VerifiedStaticLciaBundle::from_test_parts(
+                snapshot,
+                vec![],
+                BTreeMap::new(),
+                false,
+            ),
             bridge: serde_json::from_slice(super::module::BRIDGE)?,
             defaults: serde_json::from_slice(lcia_nonregional::DEFAULTS)?,
             pinned_release: false,
@@ -211,8 +212,10 @@ impl TrustedMethods {
         if let Some(methods) = &self.synthetic_methods {
             return super::super::prepare(&serde_json::to_vec(source)?, methods, bounds);
         }
-        let methods =
-            super::super::VerifiedMethods::from_static(&self.bundle, &source.method_refs)?;
+        let methods = super::super::VerifiedMethods::from_static_without_catalog(
+            &self.bundle,
+            &source.method_refs,
+        )?;
         super::super::prepare(&serde_json::to_vec(source)?, &methods, bounds)
     }
     pub(super) fn source_hash(&self) -> anyhow::Result<String> {

@@ -16,7 +16,7 @@ use solver_worker::{
     },
     static_lcia_index::{verify_static_lcia_index_if_present, write_static_lcia_index},
     study::{
-        VerifiedMethods, artifact_bytes,
+        VerifiedBundleCatalog, VerifiedMethods, artifact_bytes,
         contracts::DatasetRef,
         library_sparse,
         local::{self, ModelInput},
@@ -336,7 +336,9 @@ fn run_library_export_lci(
             .collect();
         let needed: BTreeSet<Uuid> = meta.methods.iter().map(|m| m.method_id).collect();
         let bundle = load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed)?;
-        Some(VerifiedMethods::from_static(&bundle, &refs)?)
+        Some(VerifiedMethods::from_static_without_catalog(
+            &bundle, &refs,
+        )?)
     } else {
         None
     };
@@ -369,7 +371,7 @@ fn run_analyze_local(
     let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
     let cache = load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed_methods)?;
     let result = local_analysis::execute_local_analysis(&input, |refs| {
-        VerifiedMethods::from_static(&cache, refs)
+        VerifiedMethods::from_static_without_catalog(&cache, refs)
     })?;
     let encoded = serde_json::to_vec_pretty(&result)?;
     if let Some(output_path) = output_opt {
@@ -469,14 +471,29 @@ fn run_preflight(
     let bytes = read_regular_file_bounded(&input_path, effective_limit, None, false)
         .map_err(|_| anyhow::anyhow!("local_input_bytes_limit"))?;
     let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
-    verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+    let meta = verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+    let all_manifest_methods: BTreeSet<Uuid> = meta
+        .manifest
+        .methods
+        .iter()
+        .map(|entry| entry.method_id)
+        .collect();
 
     let outcome = (|| -> anyhow::Result<(f64, local::PreflightReport)> {
         let input: ModelInput = solver_worker::study::json::from_slice(&bytes)?;
         input.limits.bounds()?;
         let needed_methods: BTreeSet<Uuid> = parse_item_methods(&input)?.into_iter().collect();
-        let cache =
-            load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed_methods)?;
+        for method_id in &needed_methods {
+            ensure!(
+                all_manifest_methods.contains(method_id),
+                "study_exact_method_missing: {method_id}"
+            );
+        }
+        let cache = load_verified_static_lcia_methods_dir(
+            &cache_directory,
+            &request,
+            &all_manifest_methods,
+        )?;
         let methods = VerifiedMethods::from_static(&cache, &input.methods)?;
         let report = local::preflight(&bytes, &input, &methods)?;
         Ok((input.amount, report))
@@ -554,7 +571,7 @@ fn run_single(
         load_verified_static_lcia_methods_dir(&cache_directory, &request, &all_manifest_methods)?;
     let methods = VerifiedMethods::from_static(&cache, &input.methods)?;
     let prepared = local::prepare(&bytes, &input, &methods)?;
-    let result = local::execute(&prepared)?;
+    let result = local::execute_with_methods(&prepared, &methods)?;
     let summary = write_run_files(&output_dir, &bytes, &input, &prepared, &result)?;
     println!("{summary}");
     Ok(())
@@ -664,6 +681,7 @@ fn prepare_batch_items(
 fn execute_one_item(
     item: &PreparedBatchItem,
     cache: Option<&solver_worker::static_lcia_cache::VerifiedStaticLciaBundle>,
+    batch_catalog: Option<&VerifiedBundleCatalog<'_>>,
 ) -> Value {
     match item {
         PreparedBatchItem::Failed {
@@ -683,10 +701,14 @@ fn execute_one_item(
             output_dir,
         } => {
             let outcome = (|| -> anyhow::Result<Value> {
-                let bundle = cache.context("local_static_cache_required")?;
-                let methods = VerifiedMethods::from_static(bundle, &input.methods)?;
+                let methods = if let Some(verified) = batch_catalog {
+                    verified.select_methods(&input.methods)?
+                } else {
+                    let bundle = cache.context("local_static_cache_required")?;
+                    VerifiedMethods::from_static_without_catalog(bundle, &input.methods)?
+                };
                 let prepared = local::prepare(bytes, input, &methods)?;
-                let result = local::execute(&prepared)?;
+                let result = local::execute_with_methods(&prepared, &methods)?;
                 write_run_files(output_dir, bytes, input, &prepared, &result)
             })();
             match outcome {
@@ -734,11 +756,16 @@ fn run_batch(
             &manifest_method_ids,
         )?)
     };
+    let batch_catalog = cache
+        .as_ref()
+        .map(VerifiedBundleCatalog::from_static)
+        .transpose()?
+        .flatten();
 
     let results: Vec<Value> = if jobs == 1 || items.len() == 1 {
         items
             .iter()
-            .map(|item| execute_one_item(item, cache.as_ref()))
+            .map(|item| execute_one_item(item, cache.as_ref(), batch_catalog.as_ref()))
             .collect()
     } else {
         let pool = rayon::ThreadPoolBuilder::new()
@@ -747,7 +774,7 @@ fn run_batch(
         pool.install(|| {
             items
                 .par_iter()
-                .map(|item| execute_one_item(item, cache.as_ref()))
+                .map(|item| execute_one_item(item, cache.as_ref(), batch_catalog.as_ref()))
                 .collect()
         })
     };

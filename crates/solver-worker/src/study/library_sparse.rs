@@ -1831,7 +1831,7 @@ mod tests {
                 value: 3.0,
             }]],
             source_hash: "synthetic".into(),
-            canonical_catalog_flows: BTreeSet::new(),
+            canonical_catalog_flows: None,
         };
 
         let lci_path = dir.path().join("proc-a.lci.json");
@@ -2179,7 +2179,7 @@ mod tests {
                 },
             ]],
             source_hash: "test".into(),
-            canonical_catalog_flows: BTreeSet::new(),
+            canonical_catalog_flows: None,
         };
         let (scores, unmatched_total) = compute_sparse_lcia(&flows, &[4.5, 1.0], &methods).unwrap();
         assert_eq!(unmatched_total, 1);

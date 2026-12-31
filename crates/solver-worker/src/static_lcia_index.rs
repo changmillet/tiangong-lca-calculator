@@ -612,8 +612,8 @@ mod tests {
                 value: 42.0,
             }],
         );
-        let bundle = VerifiedStaticLciaBundle {
-            source_evidence: LcaMethodFactorSourceSnapshot {
+        let bundle = VerifiedStaticLciaBundle::from_test_parts(
+            LcaMethodFactorSourceSnapshot {
                 schema_version: "lca.method_factor_source.snapshot.v2".to_owned(),
                 source_kind: "static_cache_bundle".to_owned(),
                 bundle_manifest_path: "lciamethods/cache_manifest.json".to_owned(),
@@ -625,7 +625,7 @@ mod tests {
                 method_identity_manifest_sha256: "6".repeat(64),
                 method_count: 2,
             },
-            methods: vec![
+            vec![
                 StaticLciaMethod {
                     method_id: method_a,
                     method_version: "01.00.000".to_owned(),
@@ -644,7 +644,8 @@ mod tests {
                 },
             ],
             factors_by_method,
-        };
+            true,
+        );
         (bundle, manifest)
     }
 

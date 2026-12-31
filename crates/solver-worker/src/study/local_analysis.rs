@@ -1016,7 +1016,7 @@ fn evaluate_scenario_in_memory(
             }
         }
     }
-    let (numeric, _coverage, _unmatched, _canonical_catalog_columns) = compile::compile_numeric(
+    let compiled = compile::compile_numeric(
         &scenario.working_model,
         &scenario.method_refs,
         None,
@@ -1026,7 +1026,7 @@ fn evaluate_scenario_in_memory(
         &scenario.bounds,
         Some(amount),
     )?;
-    let solved = compile::solve_numeric(&numeric, &scenario.bounds)?;
+    let solved = compile::solve_numeric(&compiled.numeric, &scenario.bounds)?;
     Ok(solved.h)
 }
 
@@ -1585,7 +1585,7 @@ mod tests {
                 },
             ]],
             source_hash: "synthetic".into(),
-            canonical_catalog_flows: BTreeSet::new(),
+            canonical_catalog_flows: None,
         }
     }
 

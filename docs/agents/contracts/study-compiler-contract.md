@@ -20,7 +20,7 @@ checkPaths:
   - docs/agents/contracts/study-compiler-contract.md
 lastReviewedAt: 2026-12-31
 lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
-lastReviewedNote: "Worker #460. Extended local StudyResult methodMappingEvidence with additive notApplicableCanonicalFlowCount, unmappedForeignFlowCount, and unmappedForeignFlows derived from verified static LCIA bundle catalog identity (canonicalCatalogColumns on local PreparedInput only), preserving hosted StudyResult byte compatibility."
+lastReviewedNote: "Worker #460. Extended local StudyResult methodMappingEvidence with optional additive notApplicableCanonicalFlowCount, unmappedForeignFlowCount, and unmappedForeignFlows derived strictly from complete verified static LCIA bundle catalogs (canonicalCatalogVerified + canonicalCatalogColumns on local PreparedInput only), failing closed on partial bundles and preserving legacy MethodMappingEvidence round-trip and hosted byte compatibility."
 related:
   - study-p0-calculation-profile.md
   - ../repo-validation.md
@@ -127,14 +127,33 @@ the inventory axis for factor selection. Only the existing verified static bundl
 and `lcia_nonregional::prepare_static_method` may issue production factors.
 Missing exact method/Flow/version/direction coverage stays in the explicit gap
 list; an actual numeric-zero factor is matched coverage. For local
-`lca.model-local.v1` runs only, `PreparedInput` may record
-`canonicalCatalogColumns` (inventory axes whose exact `(flowId, flowVersion, direction)`
-exists across the verified static LCIA bundle) and `StudyResult.methodMappingEvidence`
-decomposes `unmatchedFlowCount` into `notApplicableCanonicalFlowCount` (canonical
-flows without a factor in this specific method) plus `unmappedForeignFlowCount` /
-`unmappedForeignFlows` (flows absent from the verified static catalog), failing
-closed when no verified static catalog is present and keeping hosted `StudyResult`
-and hosted `PreparedInput` byte-compatible.
+`lca.model-local.v1` runs only, when an unmodified complete verified static LCIA
+bundle (`has_complete_method_catalog()`) is loaded, `PreparedInput` records
+`canonicalCatalogVerified: true` and `canonicalCatalogColumns` (inventory axes
+whose exact `(flowId, flowVersion, direction)` exists across the verified static
+LCIA bundle; `canonicalCatalogColumns` is omitted when empty, including verified
+catalogs with zero matching inventory axes). Local `StudyResult.methodMappingEvidence`
+then emits optional `notApplicableCanonicalFlowCount` (canonical flows without a
+factor in this specific method) plus `unmappedForeignFlowCount` /
+`unmappedForeignFlows` (flows absent from the verified static catalog). Intentionally
+partial static bundles and unverified inputs fail closed by omitting those
+optional split fields, while previously verified complete bundles whose contents
+or method metadata/order are mutated after verification are rejected
+(`study_static_bundle_tampered`). Local execution requires either in-memory
+compiler attestation or revalidation against trusted `VerifiedMethods` via
+`local::execute_with_methods` (which verifies selected methods, factors,
+unmatched columns, unique inventory axes, and catalog state, and when
+`canonicalCatalogVerified` is `true`, every column matched by a selected method
+must appear in `canonicalCatalogColumns`). Legacy `MethodMappingEvidence`
+artifacts round-trip without inventing contradictory zero defaults, and both
+serialization and deserialization enforce the split invariants (all-or-none
+optional split, explicit JSON `null` rejected, unique `(flowId, flowVersion,
+direction)` identities, finite nonzero amounts, and exact bitwise amount match
+for every foreign flow in `unmatchedFlows`). Hosted `lca.study-explicit-v1`
+`PreparedInput` rejects all local-only keys (`unmatchedFactorColumns`,
+`canonicalCatalogVerified`, `canonicalCatalogColumns`) even when `false`, `[]`,
+or `null`, keeping hosted `PreparedInput` and hosted `StudyResult` strictly
+byte-compatible.
 
 Overrides are unique finite replacements at
 `/instances/<ASCII-id>/exchanges/<ASCII-id>/amount`. Source quantitative-reference
@@ -167,7 +186,10 @@ if the original document bytes change, even for a metadata-only change.
 
 The SHA-256 input is `<domain UTF-8> + NUL + <encoded JSON>`. `study.model.v1`
 binds model, matrix/axis/demand, coverage, method-source hash, compiler/profile
-and calculation reference. `study.input.v1` additionally binds frozen
+and calculation reference, and for local `lca.model-local.v1` inputs conditionally
+includes `unmatchedFactorColumns` when non-empty, `canonicalCatalogVerified`
+when `true`, and `canonicalCatalogColumns` when non-empty (all omitted on hosted
+`lca.study-explicit-v1` inputs). `study.input.v1` additionally binds frozen
 StudyBinding and modelHash. SourceHash and artifact hashes are exact-byte domains,
 without this prefix; none can substitute for model/input/calculation identity.
 The independent fixed golden encoding test guards domain separation.

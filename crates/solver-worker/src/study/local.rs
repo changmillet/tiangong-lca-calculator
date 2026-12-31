@@ -352,6 +352,20 @@ pub fn prepare(
 pub fn execute(input: &PreparedInput) -> anyhow::Result<StudyResult> {
     let started = std::time::Instant::now();
     compile::validate_execution_profile(input, PROFILE)?;
+    compile::validate_canonical_catalog_provenance(input, None)?;
+    compile::execute_validated(input, started)
+}
+
+/// Execute a local `PreparedInput` after revalidating its canonical catalog provenance directly
+/// against the caller's trusted `VerifiedMethods` (supports verified replay of deserialized
+/// local artifacts as well as live single/batch runs).
+pub fn execute_with_methods(
+    input: &PreparedInput,
+    methods: &VerifiedMethods,
+) -> anyhow::Result<StudyResult> {
+    let started = std::time::Instant::now();
+    compile::validate_execution_profile(input, PROFILE)?;
+    compile::validate_canonical_catalog_provenance(input, Some(methods))?;
     compile::execute_validated(input, started)
 }
 
@@ -364,7 +378,7 @@ pub fn preflight(
     methods: &VerifiedMethods,
 ) -> anyhow::Result<PreflightReport> {
     let prepared = prepare(bytes, input, methods)?;
-    let result = execute(&prepared)?;
+    let result = execute_with_methods(&prepared, methods)?;
     let n = &prepared.numeric;
     let nonzero_count =
         n.a.iter()

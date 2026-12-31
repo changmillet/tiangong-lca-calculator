@@ -176,7 +176,8 @@ pub async fn execute_request(request: NativeRequest) -> anyhow::Result<()> {
                 &crate::calculation_evidence::method_factor_source_contract_fixture(),
             )
             .await?;
-            let methods = VerifiedMethods::from_static(&bundle, &packet.source.method_refs)?;
+            let methods =
+                VerifiedMethods::from_static_without_catalog(&bundle, &packet.source.method_refs)?;
             artifact_bytes(&prepare(
                 &serde_json::to_vec(&packet.source)?,
                 &methods,
