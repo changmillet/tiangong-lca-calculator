@@ -537,7 +537,21 @@ fn run_single(
     let cache_directory =
         cache_opt.ok_or_else(|| anyhow::anyhow!("local_static_cache_required"))?;
     let request = solver_worker::calculation_evidence::method_factor_source_contract_fixture();
-    let cache = load_verified_static_lcia_methods_dir(&cache_directory, &request, &needed_methods)?;
+    let meta = verify_static_lcia_metadata_dir(&cache_directory, &request)?;
+    let all_manifest_methods: BTreeSet<Uuid> = meta
+        .manifest
+        .methods
+        .iter()
+        .map(|entry| entry.method_id)
+        .collect();
+    for method_id in &needed_methods {
+        ensure!(
+            all_manifest_methods.contains(method_id),
+            "study_exact_method_missing: {method_id}"
+        );
+    }
+    let cache =
+        load_verified_static_lcia_methods_dir(&cache_directory, &request, &all_manifest_methods)?;
     let methods = VerifiedMethods::from_static(&cache, &input.methods)?;
     let prepared = local::prepare(&bytes, &input, &methods)?;
     let result = local::execute(&prepared)?;
@@ -717,7 +731,7 @@ fn run_batch(
         Some(load_verified_static_lcia_methods_dir(
             &cache_directory,
             &request,
-            &needed_methods,
+            &manifest_method_ids,
         )?)
     };
 

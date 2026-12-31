@@ -18,9 +18,9 @@ checkPaths:
   - crates/solver-worker/src/bin/study_compile.rs
   - crates/solver-worker/src/bin/model_calculate.rs
   - docs/agents/contracts/study-compiler-contract.md
-lastReviewedAt: 2026-12-30
-lastReviewedCommit: 4c8d14c705f1208a93d4cd8fbb4a12475d27d34e
-lastReviewedNote: "Worker #458. Added additive local StudyResult methodMappingEvidence (characterized, explicit-zero, and unmatched elementary flows), separated sparse TIDAS provider validation across explicit defaultProvider / sourceTrace / versioned implicit fallback, fixed large-magnitude triangular sampling and max-abs scaled statistics overflow, and failed closed on bounded Normal rejection exhaustion."
+lastReviewedAt: 2026-12-31
+lastReviewedCommit: f8a188d2fd7fef0e986113c7e545c0e62d8e3ec1
+lastReviewedNote: "Worker #460. Extended local StudyResult methodMappingEvidence with additive notApplicableCanonicalFlowCount, unmappedForeignFlowCount, and unmappedForeignFlows derived from verified static LCIA bundle catalog identity (canonicalCatalogColumns on local PreparedInput only), preserving hosted StudyResult byte compatibility."
 related:
   - study-p0-calculation-profile.md
   - ../repo-validation.md
@@ -126,7 +126,15 @@ gross source amounts, preserving explicit negatives; direction is retained on
 the inventory axis for factor selection. Only the existing verified static bundle
 and `lcia_nonregional::prepare_static_method` may issue production factors.
 Missing exact method/Flow/version/direction coverage stays in the explicit gap
-list; an actual numeric-zero factor is matched coverage.
+list; an actual numeric-zero factor is matched coverage. For local
+`lca.model-local.v1` runs only, `PreparedInput` may record
+`canonicalCatalogColumns` (inventory axes whose exact `(flowId, flowVersion, direction)`
+exists across the verified static LCIA bundle) and `StudyResult.methodMappingEvidence`
+decomposes `unmatchedFlowCount` into `notApplicableCanonicalFlowCount` (canonical
+flows without a factor in this specific method) plus `unmappedForeignFlowCount` /
+`unmappedForeignFlows` (flows absent from the verified static catalog), failing
+closed when no verified static catalog is present and keeping hosted `StudyResult`
+and hosted `PreparedInput` byte-compatible.
 
 Overrides are unique finite replacements at
 `/instances/<ASCII-id>/exchanges/<ASCII-id>/amount`. Source quantitative-reference

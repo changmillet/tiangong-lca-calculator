@@ -29,10 +29,15 @@ pub(super) struct Factor {
     pub(super) value: f64,
 }
 /// Constructed from the existing verified pinned bundle; arbitrary request factors are never used.
+#[derive(Debug, Clone)]
 pub struct VerifiedMethods {
     pub(super) axes: Vec<MethodAxis>,
     pub(super) factors: Vec<Vec<Factor>>,
     pub(super) source_hash: String,
+    /// Verified canonical elementary flow identities `(DatasetRef, direction)` present across the
+    /// static LCIA bundle's methods. Empty when constructed synthetically without a static catalog
+    /// (fail-closed: unmatched flows are treated as unmapped foreign flows rather than assumed canonical).
+    pub(super) canonical_catalog_flows: BTreeSet<(DatasetRef, String)>,
 }
 impl VerifiedMethods {
     /// Recover exact selected factors/known-zero coverage from a verified immutable input.
@@ -72,10 +77,17 @@ impl VerifiedMethods {
             !refs.is_empty() && refs.len() <= input.limits.max_methods,
             "study_method_limit"
         );
+        let canonical_catalog_flows = input
+            .canonical_catalog_columns
+            .iter()
+            .filter_map(|&col| input.numeric.inventory_axes.get(col))
+            .map(|inv| (inv.flow.clone(), inv.direction.clone()))
+            .collect();
         Ok(Self {
             axes,
             factors,
             source_hash: input.method_source_hash.clone(),
+            canonical_catalog_flows,
         })
     }
     pub fn from_static(
@@ -120,10 +132,29 @@ impl VerifiedMethods {
                     .collect(),
             );
         }
+        let canonical_catalog_flows = bundle
+            .factors_by_method
+            .values()
+            .flatten()
+            .map(|f| {
+                (
+                    DatasetRef {
+                        id: f.flow_id.to_string(),
+                        version: f.flow_version.clone(),
+                    },
+                    match f.direction {
+                        StaticLciaDirection::Input => "Input",
+                        StaticLciaDirection::Output => "Output",
+                    }
+                    .into(),
+                )
+            })
+            .collect();
         Ok(Self {
             axes,
             factors,
             source_hash: semantic_hash("study.method-source.v1", &bundle.source_evidence)?,
+            canonical_catalog_flows,
         })
     }
 }
@@ -245,6 +276,9 @@ fn identities(input: &PreparedInput) -> anyhow::Result<(String, Option<String>)>
     if !input.unmatched_factor_columns.is_empty() {
         payload["unmatchedFactorColumns"] = json!(input.unmatched_factor_columns);
     }
+    if !input.canonical_catalog_columns.is_empty() {
+        payload["canonicalCatalogColumns"] = json!(input.canonical_catalog_columns);
+    }
     let model = semantic_hash("study.model.v1", &payload)?;
     let hash=input.study_binding.as_ref().map(|b|semantic_hash("study.input.v1",&json!({"studyBinding":b,"modelHash":model,"profileId":input.profile_id,"compilerVersion":input.compiler_version,"calculationContractRef":input.calculation_contract_ref}))).transpose()?;
     Ok((model, hash))
@@ -326,7 +360,7 @@ pub(super) fn compile_model(
     local_amount: Option<f64>,
     started: Instant,
 ) -> anyhow::Result<PreparedInput> {
-    let (numeric, coverage, unmatched_factor_columns) = compile_numeric(
+    let (numeric, coverage, unmatched_factor_columns, canonical_catalog_columns) = compile_numeric(
         &model,
         &source.method_refs,
         source.study_binding.as_ref(),
@@ -353,6 +387,7 @@ pub(super) fn compile_model(
         numeric,
         coverage,
         unmatched_factor_columns,
+        canonical_catalog_columns,
         method_source_hash: methods.source_hash.clone(),
         limits: bounds.clone(),
     };
@@ -366,6 +401,9 @@ pub(super) fn compile_model(
     );
     Ok(input)
 }
+
+pub(super) type CompiledNumericOutput =
+    (NumericInput, Vec<CoverageGap>, Vec<Vec<usize>>, Vec<usize>);
 
 #[allow(
     clippy::too_many_lines,
@@ -381,7 +419,7 @@ pub(super) fn compile_numeric(
     methods: &VerifiedMethods,
     bounds: &Bounds,
     local_amount: Option<f64>,
-) -> anyhow::Result<(NumericInput, Vec<CoverageGap>, Vec<Vec<usize>>)> {
+) -> anyhow::Result<CompiledNumericOutput> {
     let mut ports = BTreeMap::new();
     for i in &model.instances {
         let p = Port {
@@ -609,6 +647,21 @@ pub(super) fn compile_numeric(
     if unmatched_factor_columns.iter().all(Vec::is_empty) {
         unmatched_factor_columns.clear();
     }
+    let canonical_catalog_columns =
+        if local_amount.is_some() && !methods.canonical_catalog_flows.is_empty() {
+            inventory_axes
+                .iter()
+                .enumerate()
+                .filter_map(|(column, axis)| {
+                    methods
+                        .canonical_catalog_flows
+                        .contains(&(axis.flow.clone(), axis.direction.clone()))
+                        .then_some(column)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     for value in a.iter_mut().chain(&mut b).chain(&mut c).flatten() {
         ensure!(value.is_finite(), "study_aggregate_overflow");
         if *value == 0.0 {
@@ -636,6 +689,7 @@ pub(super) fn compile_numeric(
         },
         coverage,
         unmatched_factor_columns,
+        canonical_catalog_columns,
     ))
 }
 /// Evaluate amount*share/pivot without overflowing or erasing a finite intermediate.
@@ -793,31 +847,45 @@ fn build_method_mapping_evidence(input: &PreparedInput, g: &[f64]) -> Vec<Method
             let mut explicit_zero_flow_count = 0usize;
             let mut unmatched_flow_count = 0usize;
             let mut unmatched_flows = Vec::new();
+            let mut not_applicable_canonical_flow_count = 0usize;
+            let mut unmapped_foreign_flow_count = 0usize;
+            let mut unmapped_foreign_flows = Vec::new();
             for (col, inv) in n.inventory_axes.iter().enumerate() {
                 let amount = g[col];
                 if amount == 0.0 {
                     continue;
                 }
                 if unmatched_cols.binary_search(&col).is_ok() {
-                    unmatched_flow_count += 1;
-                    unmatched_flows.push(UnmatchedElementaryFlow {
+                    let entry = UnmatchedElementaryFlow {
                         flow_id: inv.flow.id.clone(),
                         flow_version: inv.flow.version.clone(),
                         direction: inv.direction.clone(),
                         amount,
-                    });
+                    };
+                    unmatched_flow_count += 1;
+                    if input.canonical_catalog_columns.binary_search(&col).is_ok() {
+                        not_applicable_canonical_flow_count += 1;
+                    } else {
+                        unmapped_foreign_flow_count += 1;
+                        unmapped_foreign_flows.push(entry.clone());
+                    }
+                    unmatched_flows.push(entry);
                 } else if n.c[row][col] == 0.0 {
                     explicit_zero_flow_count += 1;
                 } else {
                     characterized_flow_count += 1;
                 }
             }
-            unmatched_flows.sort_by(|a, b| {
-                a.flow_id
-                    .cmp(&b.flow_id)
-                    .then_with(|| a.flow_version.cmp(&b.flow_version))
-                    .then_with(|| a.direction.cmp(&b.direction))
-            });
+            let sort_unmatched = |list: &mut Vec<UnmatchedElementaryFlow>| {
+                list.sort_by(|a, b| {
+                    a.flow_id
+                        .cmp(&b.flow_id)
+                        .then_with(|| a.flow_version.cmp(&b.flow_version))
+                        .then_with(|| a.direction.cmp(&b.direction))
+                });
+            };
+            sort_unmatched(&mut unmatched_flows);
+            sort_unmatched(&mut unmapped_foreign_flows);
             MethodMappingEvidence {
                 method_id: axis.id.clone(),
                 method_version: axis.version.clone(),
@@ -825,6 +893,9 @@ fn build_method_mapping_evidence(input: &PreparedInput, g: &[f64]) -> Vec<Method
                 explicit_zero_flow_count,
                 unmatched_flow_count,
                 unmatched_flows,
+                not_applicable_canonical_flow_count,
+                unmapped_foreign_flow_count,
+                unmapped_foreign_flows,
             }
         })
         .collect()
@@ -897,7 +968,9 @@ pub(super) fn validate_execution_profile(
         "study_execution_dimensions"
     );
     ensure!(
-        profile == super::local::PROFILE || input.unmatched_factor_columns.is_empty(),
+        profile == super::local::PROFILE
+            || (input.unmatched_factor_columns.is_empty()
+                && input.canonical_catalog_columns.is_empty()),
         "study_execution_contract"
     );
     if !input.unmatched_factor_columns.is_empty() {
@@ -912,6 +985,19 @@ pub(super) fn validate_execution_profile(
                 "study_matrix_dimensions"
             );
         }
+    }
+    if !input.canonical_catalog_columns.is_empty() {
+        ensure!(
+            input
+                .canonical_catalog_columns
+                .windows(2)
+                .all(|w| w[0] < w[1])
+                && input
+                    .canonical_catalog_columns
+                    .iter()
+                    .all(|&col| col < rows),
+            "study_matrix_dimensions"
+        );
     }
     ensure!(
         n.a.len() == size

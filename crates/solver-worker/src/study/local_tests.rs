@@ -293,6 +293,10 @@ fn local_method_mapping_evidence_distinguishes_characterized_explicit_zero_and_u
     assert_eq!(ev_json["unmatchedFlows"][0]["flowVersion"], "1");
     assert_eq!(ev_json["unmatchedFlows"][0]["direction"], "Output");
     assert_eq!(ev_json["unmatchedFlows"][0]["amount"], 7.0);
+    // Without canonical catalog proof (fail-closed), unmatched flows count as unmapped foreign flows.
+    assert_eq!(ev_json["notApplicableCanonicalFlowCount"], 0);
+    assert_eq!(ev_json["unmappedForeignFlowCount"], 1);
+    assert_eq!(ev_json["unmappedForeignFlows"][0]["flowId"], "emission");
 
     // Zero-amount inventory flows are excluded from mapping counts and unmatchedFlows.
     let mut zero_inventory = foreground_background();
@@ -324,6 +328,36 @@ fn local_method_mapping_evidence_distinguishes_characterized_explicit_zero_and_u
             .unwrap()
             .get("methodMappingEvidence")
             .is_none()
+    );
+}
+
+#[test]
+fn local_method_mapping_evidence_splits_canonical_not_applicable_and_unmapped_foreign_flows() {
+    let input = foreground_background();
+    let bytes = serde_json::to_vec(&input).unwrap();
+    let mut with_catalog = methods();
+    with_catalog.factors[0].clear();
+    with_catalog.canonical_catalog_flows.insert((
+        DatasetRef {
+            id: "emission".into(),
+            version: "1".into(),
+        },
+        "Output".into(),
+    ));
+
+    let catalog_prepared = local::prepare(&bytes, &input, &with_catalog).unwrap();
+    assert_eq!(catalog_prepared.canonical_catalog_columns, vec![0]);
+    let catalog_result = local::execute(&catalog_prepared).unwrap();
+    let catalog_ev = &catalog_result.method_mapping_evidence[0];
+    assert_eq!(catalog_ev.characterized_flow_count, 0);
+    assert_eq!(catalog_ev.explicit_zero_flow_count, 0);
+    assert_eq!(catalog_ev.unmatched_flow_count, 1);
+    assert_eq!(catalog_ev.not_applicable_canonical_flow_count, 1);
+    assert_eq!(catalog_ev.unmapped_foreign_flow_count, 0);
+    assert!(catalog_ev.unmapped_foreign_flows.is_empty());
+    assert_eq!(
+        catalog_ev.not_applicable_canonical_flow_count + catalog_ev.unmapped_foreign_flow_count,
+        catalog_ev.unmatched_flow_count
     );
 }
 

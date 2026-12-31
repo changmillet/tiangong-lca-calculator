@@ -2,6 +2,7 @@
 use super::compile::{Factor, VerifiedMethods};
 use super::{contracts::*, *};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 fn document(kind: &str, id: &str, value: Value) -> Document {
     let json = value.to_string();
@@ -59,6 +60,7 @@ fn methods() -> VerifiedMethods {
             value: 2.0,
         }]],
         source_hash: "synthetic-methods".into(),
+        canonical_catalog_flows: BTreeSet::new(),
     }
 }
 fn input(mut processes: Vec<Document>, model: Document, flows: &[&str]) -> SourceInput {

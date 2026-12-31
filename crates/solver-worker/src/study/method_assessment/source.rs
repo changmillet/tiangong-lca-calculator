@@ -188,6 +188,7 @@ impl TrustedMethods {
                 value: 1.0,
             }]],
             source_hash: semantic_hash("study.method-source.v1", &snapshot)?,
+            canonical_catalog_flows: BTreeSet::new(),
         };
         Ok(Self {
             bundle: VerifiedStaticLciaBundle {

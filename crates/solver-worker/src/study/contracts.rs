@@ -16,10 +16,12 @@ macro_rules! record {
         pub struct $name { $(pub $field: $kind),* }
     };
 }
-record!(DatasetRef {
-    id: String,
-    version: String
-});
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatasetRef {
+    pub id: String,
+    pub version: String,
+}
 record!(Document {
     kind: String,
     identity: DatasetRef,
@@ -116,14 +118,22 @@ record!(UnmatchedElementaryFlow {
     direction: String,
     amount: f64
 });
-record!(MethodMappingEvidence {
-    method_id: String,
-    method_version: String,
-    characterized_flow_count: usize,
-    explicit_zero_flow_count: usize,
-    unmatched_flow_count: usize,
-    unmatched_flows: Vec<UnmatchedElementaryFlow>
-});
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MethodMappingEvidence {
+    pub method_id: String,
+    pub method_version: String,
+    pub characterized_flow_count: usize,
+    pub explicit_zero_flow_count: usize,
+    pub unmatched_flow_count: usize,
+    pub unmatched_flows: Vec<UnmatchedElementaryFlow>,
+    #[serde(default)]
+    pub not_applicable_canonical_flow_count: usize,
+    #[serde(default)]
+    pub unmapped_foreign_flow_count: usize,
+    #[serde(default)]
+    pub unmapped_foreign_flows: Vec<UnmatchedElementaryFlow>,
+}
 record!(NumericInput { views: Vec<View>, inventory_axes: Vec<InventoryAxis>, method_axes: Vec<MethodAxis>, reference: View, a: Vec<Vec<f64>>, b: Vec<Vec<f64>>, c: Vec<Vec<f64>>, y: Vec<f64> });
 record!(Bounds {
     max_source_bytes: usize,
@@ -155,6 +165,8 @@ pub struct PreparedInput {
     pub coverage: Vec<CoverageGap>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched_factor_columns: Vec<Vec<usize>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canonical_catalog_columns: Vec<usize>,
     pub method_source_hash: String,
     pub limits: Bounds,
 }
